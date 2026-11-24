@@ -1,6 +1,7 @@
 package operator
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -174,17 +175,28 @@ type image struct {
 }
 
 // parseImageID interprets ContainerStatus.ImageID: "repo@sha256:…" with
-// containerd, "docker-pullable://repo@sha256:…" with Docker. A bare
-// "sha256:…" (an image imported into the node, not pulled from a registry)
-// has no repository and cannot be scanned.
+// containerd, "docker-pullable://repo@sha256:…" with Docker. An image
+// imported into the node instead of pulled from a registry cannot be
+// scanned: Docker and containerd report a bare "sha256:…" ("docker://sha256:…"
+// with cri-dockerd), and containerd names an image that came without a name
+// "import-<date>" (kind's own images, "ctr images import"), which is no
+// repository in any registry.
 func parseImageID(imageID, specImage string) (image, bool) {
 	id := strings.TrimPrefix(imageID, "docker-pullable://")
+	id = strings.TrimPrefix(id, "docker://")
 	repo, digest, ok := strings.Cut(id, "@")
-	if !ok || repo == "" || !strings.HasPrefix(digest, "sha256:") {
-		return image{reference: specImage, digest: strings.TrimPrefix(id, "@")}, false
+	if !ok {
+		return image{reference: specImage, digest: id}, false
+	}
+	if repo == "" || !strings.HasPrefix(digest, "sha256:") || importedRepo.MatchString(repo) {
+		return image{reference: specImage, digest: digest}, false
 	}
 	return image{ref: id, repository: repo, digest: digest, reference: specImage}, true
 }
+
+// importedRepo matches the name containerd gives an imported image that has
+// none, as it shows in the ImageID.
+var importedRepo = regexp.MustCompile(`^(docker\.io/library/)?import-[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 // digestLabel is the value of LabelDigest: the first 40 hex characters.
 func digestLabel(digest string) string {

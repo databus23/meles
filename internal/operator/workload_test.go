@@ -41,6 +41,11 @@ func TestParseImageID(t *testing.T) {
 		{"docker-pullable://nginx@" + d, true, "nginx@" + d, "nginx", d},
 		{"registry:5000/team/app@" + d, true, "registry:5000/team/app@" + d, "registry:5000/team/app", d},
 		{d, false, "", "", d},
+		{"docker://" + d, false, "", "", d},
+		{"docker.io/library/import-2026-08-26@" + d, false, "", "", d},
+		{"import-2026-08-26@" + d, false, "", "", d},
+		{"docker.io/library/import-tool@" + d, true, "docker.io/library/import-tool@" + d, "docker.io/library/import-tool", d},
+		{"registry:5000/import-2026-08-26@" + d, true, "registry:5000/import-2026-08-26@" + d, "registry:5000/import-2026-08-26", d},
 		{"", false, "", "", ""},
 	}
 	for _, tt := range tests {

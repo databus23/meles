@@ -290,7 +290,7 @@ func (r *Reconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			img, pullable := parseImageID(cs.ImageID, cs.Image)
 			c := container{name: cs.Name, init: group.init, img: img, pullable: pullable}
 			if !pullable {
-				c.unpullable = fmt.Sprintf("image %q has no registry reference (imported into the node?); it cannot be pulled and scanned", cs.ImageID)
+				c.unpullable = fmt.Sprintf("image %q has no registry reference: it was imported into the node instead of pulled (like kind's own images or \"kind load\"), so meles cannot pull and scan it", cs.ImageID)
 			}
 			_, wait, err := r.reconcileContainer(ctx, &pod, owner, c)
 			if err != nil {
