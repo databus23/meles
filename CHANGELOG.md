@@ -3,6 +3,36 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## v0.4.2
+
+Clearer reports for images the operator cannot pull, found by following
+the getting started guide on a fresh kind cluster.
+
+### Upgrade
+
+Nothing changes from v0.4.1. Reports that are already `Error` keep their
+old message until their next retry (`operator.retryAfter`).
+
+### Fixed
+
+- Images that containerd imported without a name (`import-<date>`, e.g.
+  kind's control plane images) were pulled from Docker Hub, and the error
+  suggested a RoleBinding for pull secrets. They are now reported like
+  other imported images, without a pull. With cri-dockerd, a locally built
+  image (`docker://sha256:…`) gets a valid digest label.
+- A registry that refuses an image without pull secrets: the error also
+  names credentials that only the nodes have (kubelet credential providers
+  for ECR, Artifact Registry or ACR) and `operator.registryAuthSecret`;
+  for Docker Hub, that it answers the same for a repository that does not
+  exist.
+- Scan gate events say "1 finding" instead of "1 findings".
+
+### Dependencies
+
+- controller-runtime 0.25.3, klauspost/compress 1.20.5, modernc.org/sqlite
+  1.63.0; chainguard/python and certifi 2026.11.20 in the mirror image;
+  GitHub Actions.
+
 ## v0.4.1
 
 The binaries and the GitHub release of v0.4.0: its release workflow
