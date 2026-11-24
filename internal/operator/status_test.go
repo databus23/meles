@@ -30,7 +30,7 @@ func TestStatus(t *testing.T) {
 	r.recordScan(j, resultFromError(errors.New("pull refused"), "test"))
 	r.queue.done(j.key)
 	running := r.queue.next()
-	r.recordHeld(pod, v1alpha1.GateEnforce, []string{"app: 1 findings in reg/g"})
+	r.recordHeld(pod, v1alpha1.GateEnforce, []string{"app: 1 finding in reg/g"})
 	r.recordHeld(client.ObjectKey{Namespace: "shop", Name: "gone"}, v1alpha1.GateEnforce, []string{"x"})
 	r.recordHeld(client.ObjectKey{Namespace: "shop", Name: "gone"}, "", nil)
 	r.recordReleased(true)

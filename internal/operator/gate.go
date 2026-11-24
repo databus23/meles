@@ -92,10 +92,10 @@ func (r *Reconciler) reconcileGated(ctx context.Context, pod *corev1.Pod, owner 
 		s := e.res.summary
 		switch s.Status {
 		case v1alpha1.StatusInfected:
-			held = append(held, fmt.Sprintf("%s: %d findings in %s", e.c.name, s.Findings, e.c.img.reference))
+			held = append(held, fmt.Sprintf("%s: %s in %s", e.c.name, count(s.Findings, "finding"), e.c.img.reference))
 		case v1alpha1.StatusIncomplete:
 			if mode == v1alpha1.GateEnforce {
-				held = append(held, fmt.Sprintf("%s: %d files of %s not scanned", e.c.name, s.Skipped, e.c.img.reference))
+				held = append(held, fmt.Sprintf("%s: %s of %s not scanned", e.c.name, count(s.Skipped, "file"), e.c.img.reference))
 			}
 		case v1alpha1.StatusError:
 			switch {
@@ -229,4 +229,12 @@ func (r *Reconciler) resolveOptions(kc authn.Keychain) source.Options {
 	o := r.Source
 	o.Keychain, o.Logger, o.Platforms, o.Input = kc, r.log(), source.PlatformFilter{}, ""
 	return o
+}
+
+// count returns "1 finding" or "2 findings".
+func count(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
