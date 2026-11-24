@@ -142,13 +142,37 @@ func (r *Reconciler) authHint(err error, auth pullAuth) string {
 		}
 		return msg + " (" + hint + ")"
 	}
-	if grant != "" {
-		return msg + " (" + grant + ")"
+	var hints []string
+	switch {
+	case grant != "":
+		hints = append(hints, grant)
+	case auth.secrets == 0:
+		hints = append(hints, "no imagePullSecrets on the pods or their service accounts")
 	}
 	if auth.secrets == 0 {
-		return msg + " (no imagePullSecrets on the pods or their service accounts; for a registry they do not cover, set operator.registryAuthSecret)"
+		// Without pull secrets the nodes may use credentials of their own;
+		// the operator does not see them.
+		hints = append(hints, nodeCredentials)
 	}
-	return msg
+	if dockerHub(msg) {
+		hints = append(hints, "Docker Hub also answers UNAUTHORIZED for a repository that does not exist")
+	}
+	if len(hints) == 0 {
+		return msg
+	}
+	return msg + " (" + strings.Join(hints, "; ") + ")"
+}
+
+// nodeCredentials explains a pull that works on the nodes but not for the
+// operator: managed clusters often pull from their cloud's registry without
+// pull secrets.
+const nodeCredentials = "if the nodes pull this image with credentials of their own " +
+	"(a kubelet credential provider as for ECR, Artifact Registry or ACR, or the container runtime's registry configuration), " +
+	"the operator cannot use them: put an account for this registry into operator.registryAuthSecret"
+
+// dockerHub reports whether a pull error came from Docker Hub.
+func dockerHub(msg string) bool {
+	return strings.Contains(msg, "index.docker.io/") || strings.Contains(msg, "registry-1.docker.io/")
 }
 
 // rateLimited reports whether a registry refused a request for too many
