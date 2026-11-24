@@ -621,7 +621,8 @@ replicaset-web-7cb58b7fff-nginx        ReplicaSet   nginx                  docke
 - Every digest is scanned once; other workloads with the same image get a
   copy of the result.
 - `Status` is `Clean`, `Infected`, `Incomplete` (files skipped) or `Error`
-  (not scanned, e.g. a private registry or an image imported into the node).
+  (not scanned, e.g. a private registry or an image imported into the node,
+  such as kind's own images).
   `Error` and `Incomplete` are never clean.
 - If clamd fails, a scan is tried again for almost 4 minutes before it ends
   as `Error`, so a clamd that is starting or being replaced does not show up
@@ -661,8 +662,13 @@ replicaset-web-7cb58b7fff-nginx        ReplicaSet   nginx                  docke
   instead. `operator.registryAuthSecret` adds one Docker config the
   operator always uses, e.g. a Docker Hub account against its pull rate
   limit or a registry mirror, without any permission on other secrets.
-  Credentials that exist only on the nodes (kubelet credential providers)
-  are not covered. Mirrors configured on the nodes (containerd,
+  Credentials that exist only on the nodes are not covered: a kubelet
+  credential provider (the usual way EKS, GKE and AKS pull from ECR,
+  Artifact Registry and ACR, without any pull secret) or the registry
+  configuration of containerd or k3s. The error of such an image says so.
+  Put an account for that registry into `operator.registryAuthSecret`;
+  a token that expires, like ECR's after 12 hours, has to be renewed in the
+  secret, e.g. by External Secrets. Mirrors configured on the nodes (containerd,
   `registries.yaml` of k3s) are not seen either: set the same ones in
   `scan.registryMirrors`, or the operator pulls from the upstream registry
   and spends its pull rate limit, e.g. Docker Hub's for anonymous pulls,

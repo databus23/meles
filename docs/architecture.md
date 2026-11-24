@@ -362,6 +362,11 @@ with a RoleBinding. `operator.pullSecrets.clusterWide` binds it everywhere.
 Without the permission the operator scans anyway and reports `Error` only
 when the registry refuses, with the `kubectl create rolebinding` command in
 the message. `operator.registryAuthSecret` adds one fixed Docker config.
+Credentials that only the nodes have (kubelet credential providers for
+ECR, Artifact Registry or ACR, containerd's or k3s' registry configuration)
+stay out of reach on purpose: the operator does not use `k8schain` and its
+cloud helpers. When a registry refuses an image without pull secrets, the
+message names this case and `operator.registryAuthSecret`.
 
 Registry mirrors (`--registry-mirror`, `scan.registryMirrors`) are meles'
 own, in the shape of containerd's: the node configuration is out of reach

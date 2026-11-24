@@ -97,11 +97,12 @@ signatures work:
 
 ```
 $ meles selftest
-engine: ClamAV 1.4.3/28169/Fri Oct 30 07:26:48 2026
-PASS  clean             []
-PASS  eicar-present     [/opt/eicar.com present]
-PASS  eicar-whiteout    [/tmp/payload/eicar.com deleted]
-PASS  eicar-opaque      [/data/eicar.com deleted]
+engine: ClamAV 1.4.7/28191/Sun Nov 22 06:27:13 2026
+PASS  clean                  []
+PASS  eicar-present          [/opt/eicar.com present]
+PASS  eicar-whiteout         [/tmp/payload/eicar.com deleted]
+PASS  eicar-opaque           [/data/eicar.com deleted]
+PASS  eicar-whiteout-content [/opt/.wh.eicar.com deleted]
 YARA rules not checked (--yara)
 selftest passed
 ```
@@ -211,16 +212,20 @@ The chart runs the selftest daily as a CronJob. Run it once by hand:
 $ kubectl -n meles create job --from=cronjob/meles-selftest selftest-1
 $ kubectl -n meles wait --for=condition=complete job/selftest-1 --timeout=5m
 $ kubectl -n meles logs job/selftest-1
-engine: ClamAV 1.4.6/28169+rules.205f6808c38a/Fri Oct 30 06:26:48 2026
-PASS  clean             []
-PASS  eicar-present     [/opt/eicar.com present]
-PASS  eicar-whiteout    [/tmp/payload/eicar.com deleted]
-PASS  eicar-opaque      [/data/eicar.com deleted]
-PASS  yara-xmrig-config [/opt/miner/config.json present]
+engine: ClamAV 1.4.7/28193+rules.7dafed1fd0e5/Tue Nov 24 06:27:44 2026
+PASS  clean                  []
+PASS  eicar-present          [/opt/eicar.com present]
+PASS  eicar-whiteout         [/tmp/payload/eicar.com deleted]
+PASS  eicar-opaque           [/data/eicar.com deleted]
+PASS  eicar-whiteout-content [/opt/.wh.eicar.com deleted]
+PASS  yara-xmrig-config      [/opt/miner/config.json present]
+PASS  yara-xmrig-proxy       [/opt/miner/xmrig-proxy present]
+PASS  yara-ariominer         [/opt/miner/ariominer present]
+PASS  yara-xmrig-pools       [/opt/miner/pools.json present]
 selftest passed
 ```
 
-The last line checks the YARA rules the chart ships; `+rules.…` in the
+The `yara-` lines check the YARA rules the chart ships; `+rules.…` in the
 signature version is their hash.
 
 The server runs the same check every 6 hours (`server.selftestInterval`) and
@@ -262,7 +267,11 @@ kube-system   replicaset-traefik-6cd8c7cd89-traefik         ReplicaSet   traefik
 Reports appear as the scans finish, within a few minutes for a small
 cluster. `Incomplete` means that a file could not be scanned completely;
 `kubectl get malwarereport -o yaml` names the file and the reason (see
-[Troubleshooting](#troubleshooting)). The page *Cluster* in the web UI
+[Troubleshooting](#troubleshooting)). On kind, the reports of its own
+images in `kube-system` and `local-path-storage` end as `Error`: kind
+imports them into the node instead of pulling them, so there is no
+registry to scan them from. The same goes for images loaded with
+`kind load`. The page *Cluster* in the web UI
 shows the same reports.
 
 ### The scan gate
@@ -323,7 +332,8 @@ start anyway. What it covers and what it does not:
 | clamd pod stays in `Init` | `wait-for-mirror`: the mirror has not downloaded the database yet; `kubectl -n meles logs deploy/meles-mirror -c cvdupdate` shows the download, including rate limits of Cisco Talos |
 | pods of the release are rejected by Pod Security | the namespace needs `pod-security.kubernetes.io/enforce=baseline` |
 | report `Incomplete`, reason `Heuristics.Limits.Exceeded.*` | clamd could not scan a file completely within its limits (`clamd.maxScanSize`, `maxScanTime`, `maxFiles`, `maxRecursion`). Raising the named limit may help; rescan with `kubectl annotate malwarereport <name> meles.io/rescan=1`. Some large binaries stay `Incomplete` even at the maximum (k3s's traefik on a test cluster). meles reports this rather than calling the image clean |
-| report `Error` for a private image | the operator needs the pull secret: [Operator](../README.md#operator) |
+| report `Error` for a private image | the operator needs the pull secret: [Operator](../README.md#operator). If the nodes pull it without one (EKS, GKE, AKS with their cloud's registry), put an account into `operator.registryAuthSecret` |
+| report `Error`, "has no registry reference" | the image was imported into the node (kind's own images, `kind load`, `ctr images import`) and cannot be pulled; push it to a registry to have it scanned |
 
 ## Clean up
 
