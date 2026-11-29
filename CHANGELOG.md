@@ -3,7 +3,10 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
-## Unreleased
+## v0.5.0
+
+Ignore rules that somebody else can check: they carry evidence, and their
+status shows what they ignore and warns when that changes.
 
 ### Upgrade
 
