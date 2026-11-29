@@ -58,7 +58,7 @@
     {{range $findings}}
     <tr{{if and .Ignored (not .Ignored.Expired)}} class="row-ignored"{{end}}>
       <td>{{template "badge" .Status}}{{if .HiddenByLayer}}<div class="sub">{{.HiddenHow}} in layer {{.HiddenByLayer}}</div>{{end}}</td>
-      <td class="ref"><code>{{.Path}}</code>{{template "ignoredBy" .Ignored}}</td>
+      <td class="ref"><code>{{.Path}}</code>{{template "ignoredBy" .Ignored}}{{with .Ignored}}{{if not .Expired}}{{template "evidence" .Evidence}}{{end}}{{end}}</td>
       <td><code>{{.Signature}}</code>{{with yararule .Signature}}<div class="sub">rule by {{.Author}} · <a href="{{.URL}}" rel="noopener noreferrer">{{.License}}</a></div>{{end}}</td>
       <td><code>{{.Platform}}</code></td>
       <td><span title="{{.DiffID}}">{{.Layer}} · <code>{{short .DiffID}}</code></span></td>
@@ -125,7 +125,7 @@
     <thead><tr><th>Path</th><th>Platform</th><th class="num">Layer</th><th class="num">Size</th><th>Reason</th>{{if $.Ignores}}<th></th>{{end}}</tr></thead>
     <tbody>
     {{range $skipped}}
-    <tr{{if and .Ignored (not .Ignored.Expired)}} class="row-ignored"{{end}}><td class="ref"><code>{{.Path}}</code>{{template "ignoredBy" .Ignored}}</td><td><code>{{.Platform}}</code></td><td class="num">{{.Layer}}</td><td class="num">{{bytes .Size}}</td><td>{{.Reason}}</td>{{if $.Ignores}}<td class="actions">{{template "ignoreButton" (ignoreLink .Path .Signature (repository $run.ImageRef) .SHA256 "" (printf "/runs/%d" $run.ID) .Ignored)}}</td>{{end}}</tr>
+    <tr{{if and .Ignored (not .Ignored.Expired)}} class="row-ignored"{{end}}><td class="ref"><code>{{.Path}}</code>{{template "ignoredBy" .Ignored}}{{with .Ignored}}{{if not .Expired}}{{template "evidence" .Evidence}}{{end}}{{end}}</td><td><code>{{.Platform}}</code></td><td class="num">{{.Layer}}</td><td class="num">{{bytes .Size}}</td><td>{{.Reason}}</td>{{if $.Ignores}}<td class="actions">{{template "ignoreButton" (ignoreLink .Path .Signature (repository $run.ImageRef) .SHA256 "" (printf "/runs/%d" $run.ID) .Ignored)}}</td>{{end}}</tr>
     {{end}}
     </tbody>
   </table>

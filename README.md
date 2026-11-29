@@ -267,8 +267,8 @@ names for Docker Hub (such as `cr.smallstep.com`) need their own entry.
 
 False positives (a miner detector's test data, a network tool) and files
 the engine cannot scan for a known harmless reason would otherwise turn a
-pipeline red for good. An ignore file lists them, each with a reason and an
-expiry date at most a year ahead:
+pipeline red for good. An ignore file lists them, each with a reason, an
+expiry date at most a year ahead and, ideally, evidence:
 
 ```yaml
 # meles-ignore.yaml
@@ -279,12 +279,17 @@ rules:
     path: /usr/src/php.tar.xz
     signature: Heuristics.Limits.Exceeded.MaxRecursion
     reason: PHP test file bug81726.gz is a gzip that contains itself
+    evidence:
+      - php-src ext/phar/tests/bug81726.gz, a regression test for a recursive phar
+      - same MaxRecursion stop in php:8.4 and php:8.5, nothing else in the archive skipped
     expires: "2027-06-30"
   - name: monitor-miner-samples
     signature: "*.Coinminer.*"
     image: ghcr.io/acme/monitor
     path: /opt/monitor/testdata/**
     reason: detection samples of our miner monitor, reviewed 2026-10
+    evidence:
+      - copied by the test stage of the monitor's Dockerfile from testdata/ at a1b2c3d
     expires: "2027-01-31"
 ```
 
@@ -301,8 +306,18 @@ files have signatures too: clamd's `Heuristics.Limits.Exceeded.*`, or
 `meles.Limits.MaxFileSize`, `meles.Limits.StreamMaxLength` and
 `meles.Unsupported.TarEntry`.
 
+`evidence` lists facts that somebody else can check, one per line (at most
+10 lines of 500 characters): what was looked at and where, pinned to a
+commit, a tag or a hash. "Internal only" or "we will upgrade soon" is not
+evidence. A rule without `sha256` ignores whatever content matches it, also
+a file that later replaces the one that was reviewed, so meles warns about
+such a rule without evidence on stderr, in the status of its object and in
+the UI. From v0.6.0 on, a rule without `sha256` will need evidence.
+
 Ignored entries stay in the report, marked with the rule and its reason;
-they only no longer count for the verdict and the exit code. Once a rule has
+they only no longer count for the verdict and the exit code. The JSON and
+SARIF output carry the evidence too; the table shows how many lines a rule
+has. Once a rule has
 expired, the entry counts again and the report says so. An invalid rule
 (no reason, no date, a date more than a year ahead, an unknown field) fails
 the run. Scan errors can never be ignored.
@@ -682,7 +697,10 @@ exceptions for their own workloads, and the cluster-scoped
 Kubernetes RBAC. Changed rules apply to the reports right away, without a
 rescan; ignored entries stay in the report, marked with the rule
 (`<object>#<n>` or `<object>/<name>`), and the summary counts them as
-`ignored`. Invalid and expired rules are listed in the object's status:
+`ignored`. Invalid and expired rules are listed in the object's status,
+weak ones (no `sha256`, no `evidence`) under `warnings`. A report names the
+rule and its object (`source`) but does not copy the evidence; the UI shows
+it from the rule:
 
 ```yaml
 apiVersion: meles.io/v1alpha1
@@ -695,6 +713,8 @@ spec:
       path: /usr/src/php.tar.xz
       signature: Heuristics.Limits.Exceeded.MaxRecursion
       reason: PHP test file ext/phar/tests/bug81726.gz unpacks to itself
+      evidence:
+        - php-src ext/phar/tests/bug81726.gz, a regression test for a recursive phar
       expires: "2027-06-30"
 ```
 
@@ -707,7 +727,8 @@ known-harmless   1                  2m
 With `server.clusterReports.ignore=true` rules can also be created in the
 web UI: the button **Ignore…** at a finding or skipped file opens a form
 prefilled with path, signature, image and the file's sha256. Reason and
-expiry (default 90 days, at most a year) are required, and the rule applies
+expiry (default 90 days, at most a year) are required, evidence is
+optional (one line per fact), and the rule applies
 either to the report's namespace (a `MalwareIgnore`) or to the whole
 cluster (a `ClusterMalwareIgnore`). Every rule becomes an object of its own,
 labelled `app.kubernetes.io/managed-by: meles-server`, with the user from

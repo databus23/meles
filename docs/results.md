@@ -102,9 +102,10 @@ you act on it:
 1. Which file is it, and which package or build step brought it in?
 2. Does the signature fit the file? `sha256` from the JSON output lets you
    compare it with the file of the upstream package.
-3. Harmless: add an [ignore rule](../README.md#ignore-rules) with a reason.
-   It expires after a year at most, so that it is looked at again. Prefer
-   `sha256` or a narrow `path` over a wide `signature` glob.
+3. Harmless: add an [ignore rule](../README.md#ignore-rules) with a reason
+   and the evidence from steps 1 and 2, so that whoever reviews the rule can
+   check it. It expires after a year at most, so that it is looked at again.
+   Prefer `sha256` or a narrow `path` over a wide `signature` glob.
 
 `clamd.detectPUA` is off by default for this reason: in our tests it only
 produced false positives.

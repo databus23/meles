@@ -70,8 +70,8 @@ the CVEs and the malware findings, and SBOM requests are passed through.`,
 			}
 			var rules *ignore.Rules
 			if ignoreF != "" {
-				if rules, err = ignore.Load(ignoreF, time.Now()); err != nil {
-					return fmt.Errorf("--ignorefile: %w", err)
+				if rules, err = loadIgnoreFile(ignoreF, log); err != nil {
+					return err
 				}
 			}
 			var upstream *harbor.Upstream

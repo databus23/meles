@@ -23,13 +23,14 @@
         {{with $r.SHA256}}<div>sha256 <code title="{{.}}">{{short .}}</code></div>{{end}}
         <div class="sub">image {{with $r.Image}}<code>{{.}}</code>{{else}}any{{end}}</div>
       </td>
-      <td>{{$r.Reason}}</td>
+      <td>{{$r.Reason}}{{template "evidence" $r.Evidence}}{{if not (or $r.SHA256 $r.Evidence)}}<div class="sub">no evidence</div>{{end}}</td>
       <td>{{if expired $r.Expires}}<strong>expired</strong> {{$r.Expires}}<div class="sub">counts again</div>{{else}}{{$r.Expires}}{{end}}</td>
       <td>{{if $o.Managed}}<span class="tag">UI</span><div class="sub">{{$o.CreatedBy}} · {{time $o.Created}}</div>{{else}}<span class="tag">{{$o.Origin}}</span><div class="sub">{{time $o.Created}}</div>{{end}}</td>
       <td class="actions">{{if and $o.Managed (eq $i 0)}}<form method="post" action="/ignores/delete" data-confirm="Delete this ignore rule? Matching entries count again."><input type="hidden" name="namespace" value="{{$o.Namespace}}"><input type="hidden" name="name" value="{{$o.Name}}"><button type="submit" class="secondary small">Delete</button></form>{{end}}</td>
     </tr>
     {{end}}
     {{with $o.Status.Problems}}<tr><td></td><td colspan="5">{{range .}}<p class="err">{{.}}</p>{{end}}</td></tr>{{end}}
+    {{with $o.Status.Warnings}}<tr><td></td><td colspan="5">{{range .}}<p class="warn">{{.}}</p>{{end}}</td></tr>{{end}}
     {{end}}
     </tbody>
   </table>

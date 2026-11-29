@@ -255,10 +255,11 @@ func (b *sarifBuilder) result(idx int, level, msg string, r *scan.Report, repo, 
 		Properties:          props,
 	}
 	if m != nil && !m.Expired {
-		res.Suppressions = []sarifSuppression{{
-			Kind: "external", Status: "accepted",
-			Justification: fmt.Sprintf("%s (ignore rule %s, expires %s)", m.Reason, m.Rule, m.Expires),
-		}}
+		just := fmt.Sprintf("%s (ignore rule %s, expires %s)", m.Reason, m.Rule, m.Expires)
+		if len(m.Evidence) > 0 {
+			just += ". Evidence: " + strings.Join(m.Evidence, "; ")
+		}
+		res.Suppressions = []sarifSuppression{{Kind: "external", Status: "accepted", Justification: just}}
 	}
 	return res
 }

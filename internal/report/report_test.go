@@ -61,7 +61,7 @@ func TestTableIncomplete(t *testing.T) {
 func TestTableIgnored(t *testing.T) {
 	now := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	rules, errs := ignore.New([]ignore.Rule{
-		{Name: "php-quine", Path: "/usr/src/php.tar.xz", Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "bug81726.gz unpacks to itself", Expires: "2027-06-30"},
+		{Name: "php-quine", Path: "/usr/src/php.tar.xz", Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "bug81726.gz unpacks to itself", Evidence: []string{"upstream php-src test file", "same sha256 in php:8.4 and 8.5"}, Expires: "2027-06-30"},
 		{Name: "old-tool", Path: "/opt/tool", Reason: "was reviewed", Expires: "2026-09-30"},
 	}, "test", now)
 	if len(errs) > 0 {
@@ -87,7 +87,7 @@ func TestTableIgnored(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	if !rep.Complete || rep.Infected() || !strings.Contains(out, "\nNo malware found.\n") || !strings.Contains(out, "Ignored by rules, not counted (1)") || !strings.Contains(out, "php-quine") {
+	if !rep.Complete || rep.Infected() || !strings.Contains(out, "\nNo malware found.\n") || !strings.Contains(out, "Ignored by rules, not counted (1)") || !strings.Contains(out, "php-quine") || !strings.Contains(out, "2 lines") {
 		t.Errorf("complete = %v, output:\n%s", rep.Complete, out)
 	}
 

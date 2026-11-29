@@ -86,6 +86,29 @@ func ignoreObject(meta metav1.ObjectMeta, spec v1alpha1.IgnoreSpec, status v1alp
 	}
 }
 
+// ruleEvidence maps rule names, as reports carry them, to their evidence:
+// a MalwareReport names the rule but does not copy its evidence. Empty if
+// the server does not manage ignore rules; the report still names the rule.
+func (s *Server) ruleEvidence(ctx context.Context) map[string][]string {
+	out := map[string][]string{}
+	if s.ignores == nil {
+		return out
+	}
+	objs, err := s.ignores.List(ctx)
+	if err != nil {
+		s.log.Warn("list ignore rules for their evidence", "err", err)
+		return out
+	}
+	for _, o := range objs {
+		for _, r := range ignore.FromSpec(o.Spec, o.Source()) {
+			if len(r.Evidence) > 0 {
+				out[r.Name] = r.Evidence
+			}
+		}
+	}
+	return out
+}
+
 // KubeIgnores implements ClusterIgnores on the cache of KubeReports.
 type KubeIgnores struct {
 	k *KubeReports

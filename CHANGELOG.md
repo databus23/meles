@@ -3,6 +3,26 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## Unreleased
+
+### Upgrade
+
+The CRDs change (new optional fields): apply `charts/meles/crds/` before
+`helm upgrade`, as Helm does not update CRDs. Existing rules keep working.
+
+### Added
+
+- Ignore rules take `evidence`: facts that somebody else can check, one per
+  line. They are shown in the table (number of lines), the JSON and SARIF
+  output and the UI, and the UI's form has a field for them.
+- A rule without `sha256` and without evidence gets a warning: on stderr
+  for `--ignorefile`, under `status.warnings` of its `MalwareIgnore` or
+  `ClusterMalwareIgnore`, and in the UI. Such a rule ignores whatever
+  content matches it. **From v0.6.0 on, a rule without `sha256` needs
+  evidence**; add it now or pin the file with `sha256`.
+- An ignored entry in a `MalwareReport` names the object of its rule
+  (`ignored.source`).
+
 ## v0.4.2
 
 Clearer reports for images the operator cannot pull, found by following

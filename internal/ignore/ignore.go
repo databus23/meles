@@ -24,6 +24,13 @@ const MaxValidity = 366 * 24 * time.Hour
 // dateLayout is the format of Rule.Expires.
 const dateLayout = "2006-01-02"
 
+// Limits for Rule.Evidence: the lines are shown next to every entry the rule
+// ignores, so they stay short.
+const (
+	MaxEvidence     = 10
+	MaxEvidenceLine = 500
+)
+
 // Rule ignores the findings and skipped files that match all of its set
 // matchers. At least one of Path, Signature and SHA256 must be set.
 type Rule struct {
@@ -43,6 +50,12 @@ type Rule struct {
 	SHA256 string `json:"sha256,omitempty"`
 	// Reason why the entry is harmless (required).
 	Reason string `json:"reason"`
+	// Evidence that somebody else can check, one fact per line: what was
+	// looked at and where, e.g. "file matches the sha256 published in the
+	// upstream release v1.2.3" or "ClamAV false positive report #1234". A
+	// rule without SHA256 ignores whatever content matches it, so it should
+	// say why that is safe (see Rules.Warnings).
+	Evidence []string `json:"evidence,omitempty"`
 	// Expires is the last day the rule applies, YYYY-MM-DD (required).
 	Expires string `json:"expires"`
 }
@@ -54,9 +67,14 @@ type File struct {
 
 // Match tells which rule ignores an entry.
 type Match struct {
-	Rule    string `json:"rule"`
-	Reason  string `json:"reason"`
-	Expires string `json:"expires"`
+	Rule string `json:"rule"`
+	// Source is where the rule comes from: the ignore file, or the
+	// "<namespace>/<name>" of a MalwareIgnore or the name of a
+	// ClusterMalwareIgnore.
+	Source   string   `json:"source,omitempty"`
+	Reason   string   `json:"reason"`
+	Evidence []string `json:"evidence,omitempty"`
+	Expires  string   `json:"expires"`
 	// Expired is set if the rule matched but its date has passed: the entry
 	// counts again.
 	Expired bool `json:"expired,omitempty"`
@@ -84,6 +102,7 @@ type Rules struct {
 
 type compiled struct {
 	Rule
+	source           string
 	path, sig, image *regexp.Regexp
 	expires          time.Time // end of the last day, UTC
 }
@@ -116,6 +135,7 @@ func New(rules []Rule, source string, now time.Time) (*Rules, []error) {
 			r.Name = fmt.Sprintf("%s#%d", source, i+1)
 		}
 		c, err := compile(r, now)
+		c.source = source
 		if err != nil {
 			errs = append(errs, fmt.Errorf("rule %s: %w", r.Name, err))
 			continue
@@ -148,6 +168,17 @@ func compile(r Rule, now time.Time) (compiled, error) {
 	c := compiled{Rule: r}
 	if strings.TrimSpace(r.Reason) == "" {
 		return c, errors.New("reason is required: say why the entry is harmless")
+	}
+	if len(r.Evidence) > MaxEvidence {
+		return c, fmt.Errorf("evidence: at most %d lines, got %d", MaxEvidence, len(r.Evidence))
+	}
+	for i, e := range r.Evidence {
+		switch {
+		case strings.TrimSpace(e) == "":
+			return c, fmt.Errorf("evidence line %d is empty", i+1)
+		case len(e) > MaxEvidenceLine:
+			return c, fmt.Errorf("evidence line %d: at most %d characters, got %d", i+1, MaxEvidenceLine, len(e))
+		}
 	}
 	if r.Path == "" && r.Signature == "" && r.SHA256 == "" {
 		return c, errors.New("set at least one of path, signature and sha256; a rule must not ignore everything in an image")
@@ -256,7 +287,7 @@ func (rs *Rules) Find(img Image, e Entry, now time.Time) *Match {
 		if !c.matches(img, e) {
 			continue
 		}
-		m := &Match{Rule: c.Name, Reason: c.Reason, Expires: c.Expires}
+		m := &Match{Rule: c.Name, Source: c.source, Reason: c.Reason, Evidence: c.Evidence, Expires: c.Expires}
 		if now.After(c.expires) {
 			if expired == nil {
 				m.Expired = true
@@ -282,4 +313,21 @@ func (rs *Rules) NextExpiry(now time.Time) time.Time {
 		}
 	}
 	return next
+}
+
+// Warnings returns a note for every rule that is in effect but weak: a rule
+// without SHA256 ignores any content that matches its path, signature and
+// image, also a file that replaces the one that was reviewed. Such a rule
+// should carry evidence; from v0.6.0 on it will need it.
+func (rs *Rules) Warnings() []string {
+	if rs == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range rs.rules {
+		if c.SHA256 == "" && len(c.Evidence) == 0 {
+			out = append(out, fmt.Sprintf("rule %s has neither sha256 nor evidence: it ignores any content that matches it; add evidence (required for rules without sha256 from v0.6.0) or pin the file with sha256", c.Name))
+		}
+	}
+	return out
 }

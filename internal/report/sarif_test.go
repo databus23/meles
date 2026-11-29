@@ -44,7 +44,7 @@ func TestSARIF(t *testing.T) {
 					{Platform: "linux/amd64", Layer: 2, Path: "/opt/eicar.com", Signature: "Eicar-Test-Signature", Status: scan.StatusPresent},
 					{Platform: "linux/amd64", Layer: 3, Path: "/tmp/a b/eicar.com", Signature: "Eicar-Test-Signature", Status: scan.StatusDeleted, HiddenByLayer: 4},
 					{Platform: "linux/amd64", Layer: 2, Path: "/usr/bin/xmrig", Signature: yara, Status: scan.StatusPresent, Rule: &info,
-						Ignored: &ignore.Match{Rule: "known#0", Reason: "miner detector test data", Expires: "2027-01-31"}},
+						Ignored: &ignore.Match{Rule: "known#0", Reason: "miner detector test data", Evidence: []string{"sha256 of the upstream test fixture", "only in the test stage"}, Expires: "2027-01-31"}},
 				},
 				Skipped: []scan.SkippedFile{{Platform: "linux/amd64", Layer: 1, Skipped: extract.Skipped{
 					Path: "/big.bin", Size: 1 << 30, Reason: "larger than --max-file-size", Signature: extract.SigMaxFileSize}}},
@@ -99,7 +99,8 @@ func TestSARIF(t *testing.T) {
 	if !strings.Contains(miner.Message.Text, info.Author) || !strings.Contains(miner.Message.Text, info.License) {
 		t.Errorf("YARA finding without author and license: %q", miner.Message.Text)
 	}
-	if len(miner.Suppressions) != 1 || !strings.Contains(miner.Suppressions[0].Justification, "miner detector test data") {
+	if len(miner.Suppressions) != 1 || !strings.Contains(miner.Suppressions[0].Justification, "miner detector test data") ||
+		!strings.Contains(miner.Suppressions[0].Justification, "Evidence: sha256 of the upstream test fixture; only in the test stage") {
 		t.Errorf("ignored finding not suppressed: %+v", miner.Suppressions)
 	}
 	if res := byPath["big.bin"]; res.Level != "warning" || !strings.Contains(res.Message.Text, "incomplete") {

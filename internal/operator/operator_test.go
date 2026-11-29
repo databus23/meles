@@ -291,21 +291,23 @@ func TestIgnoreRules(t *testing.T) {
 		return r.Status.Summary.Status == v1alpha1.StatusClean
 	})
 	s := clean.Status.Summary
-	if s.Skipped != 0 || s.IgnoredSkipped != 1 || s.Ignored != 1 || clean.Status.Skipped[0].Ignored == nil || clean.Status.Skipped[0].Ignored.Rule != "known/hello" {
+	if s.Skipped != 0 || s.IgnoredSkipped != 1 || s.Ignored != 1 || clean.Status.Skipped[0].Ignored == nil || clean.Status.Skipped[0].Ignored.Rule != "known/hello" || clean.Status.Skipped[0].Ignored.Source != "known" {
 		t.Errorf("summary %+v, skipped %+v", s, clean.Status.Skipped)
 	}
 	if n := e.engine.Scans.Load(); n != scans {
 		t.Errorf("rescanned for a rule change: %d engine scans", n-scans)
 	}
 
-	// The invalid rule is not in effect, and the status says why.
+	// The invalid rule is not in effect, and the status says why. The valid
+	// one has neither sha256 nor evidence: a warning.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var got v1alpha1.ClusterMalwareIgnore
 		if err := e.c.Get(context.Background(), client.ObjectKey{Name: "known"}, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Status.Rules == 1 && len(got.Status.Problems) == 1 && strings.Contains(got.Status.Problems[0], "more than a year ahead") {
+		if got.Status.Rules == 1 && len(got.Status.Problems) == 1 && strings.Contains(got.Status.Problems[0], "more than a year ahead") &&
+			len(got.Status.Warnings) == 1 && strings.Contains(got.Status.Warnings[0], "rule known/hello has neither sha256 nor evidence") {
 			break
 		}
 		if time.Now().After(deadline) {

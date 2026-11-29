@@ -35,7 +35,9 @@ type ignoreInput struct {
 	Namespace string
 	Scope     string
 	Reason    string
-	Expires   string
+	// Evidence as typed: one line per fact.
+	Evidence string
+	Expires  string
 	// Back is the page the form was opened from.
 	Back string
 }
@@ -50,6 +52,7 @@ func ignoreInputFrom(get func(string) string) ignoreInput {
 		Namespace: strings.TrimSpace(get("namespace")),
 		Scope:     get("scope"),
 		Reason:    strings.TrimSpace(get("reason")),
+		Evidence:  strings.TrimSpace(get("evidence")),
 		Expires:   strings.TrimSpace(get("expires")),
 		Back:      localPath(get("back")),
 	}
@@ -79,7 +82,7 @@ func localPath(p string) string {
 // errors per field.
 func (in ignoreInput) rule(now time.Time) (v1alpha1.IgnoreRule, string, map[string]string) {
 	errs := map[string]string{}
-	r := v1alpha1.IgnoreRule{Path: in.Path, Signature: in.Signature, Image: in.Image, Reason: in.Reason, Expires: in.Expires}
+	r := v1alpha1.IgnoreRule{Path: in.Path, Signature: in.Signature, Image: in.Image, Reason: in.Reason, Evidence: evidenceLines(in.Evidence), Expires: in.Expires}
 	if in.Exact {
 		r.SHA256 = in.SHA256
 	}
@@ -97,6 +100,8 @@ func (in ignoreInput) rule(now time.Time) (v1alpha1.IgnoreRule, string, map[stri
 		switch {
 		case strings.HasPrefix(msg, "reason"):
 			errs["Reason"] = msg
+		case strings.HasPrefix(msg, "evidence"):
+			errs["Evidence"] = msg
 		case strings.HasPrefix(msg, "expires"):
 			errs["Expires"] = msg
 		case strings.HasPrefix(msg, "path"):
@@ -108,6 +113,18 @@ func (in ignoreInput) rule(now time.Time) (v1alpha1.IgnoreRule, string, map[stri
 		}
 	}
 	return r, ns, errs
+}
+
+// evidenceLines splits the evidence field into its lines, without blank
+// ones.
+func evidenceLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // createdBy names the user for the object's annotation: the headers

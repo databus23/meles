@@ -71,6 +71,9 @@ func TestInvalidRules(t *testing.T) {
 		"year ahead": {Path: "/a", Reason: "r", Expires: "2028-01-01"},
 		"64 hex":     {SHA256: "abc", Reason: "r", Expires: "2027-01-01"},
 		"absolute":   {Path: "usr/bin/x", Reason: "r", Expires: "2027-01-01"},
+		"is empty":   {Path: "/a", Reason: "r", Evidence: []string{"checked", "  "}, Expires: "2027-01-01"},
+		"at most 10": {Path: "/a", Reason: "r", Evidence: make([]string, 11), Expires: "2027-01-01"},
+		"characters": {Path: "/a", Reason: "r", Evidence: []string{strings.Repeat("x", MaxEvidenceLine+1)}, Expires: "2027-01-01"},
 	}
 	for want, r := range tests {
 		_, errs := New([]Rule{r}, "test", now)
@@ -99,5 +102,57 @@ func TestLoad(t *testing.T) {
 	os.WriteFile(bad, []byte("rules:\n  - pth: /a\n    reason: r\n    expires: \"2027-01-01\"\n"), 0o600)
 	if _, err := Load(bad, now); err == nil {
 		t.Error("unknown field accepted")
+	}
+}
+
+func TestMatchCarriesSourceAndEvidence(t *testing.T) {
+	ev := []string{"sha256 equals the upstream release v8.4.1", "ClamAV FP report #1234"}
+	rules, errs := New([]Rule{{Path: php, Reason: "PHP test file", Evidence: ev, Expires: "2027-06-30"}}, "team-a/known-harmless", now)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	m := rules.Find(Image{Repository: "php"}, Entry{Path: php}, now)
+	if m == nil || m.Source != "team-a/known-harmless" || len(m.Evidence) != 2 || m.Evidence[1] != ev[1] {
+		t.Fatalf("match %+v", m)
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	rules, errs := New([]Rule{
+		{Name: "broad", Path: php, Reason: "r", Expires: "2027-01-01"},
+		{Name: "broad-with-evidence", Path: php, Reason: "r", Evidence: []string{"checked"}, Expires: "2027-01-01"},
+		{Name: "pinned", SHA256: hashA, Reason: "r", Expires: "2027-01-01"},
+	}, "test", now)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	w := rules.Warnings()
+	if len(w) != 1 || !strings.Contains(w[0], "rule broad ") || !strings.Contains(w[0], "v0.6.0") {
+		t.Errorf("Warnings = %q, want one for rule broad", w)
+	}
+	var none *Rules
+	if none.Warnings() != nil {
+		t.Error("nil rules have warnings")
+	}
+}
+
+// The ignore file in the README must stay valid.
+func TestREADMEExample(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "```yaml\n# meles-ignore.yaml\n")
+	block, _, ok2 := strings.Cut(rest, "```")
+	if !ok || !ok2 {
+		t.Fatal("README: no meles-ignore.yaml example")
+	}
+	path := filepath.Join(t.TempDir(), "meles-ignore.yaml")
+	if err := os.WriteFile(path, []byte(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := Load(path, time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
+	if err != nil || rules.Len() != 2 || len(rules.Warnings()) != 0 {
+		t.Fatalf("README example: %v rules, err %v, warnings %q", rules.Len(), err, rules.Warnings())
 	}
 }

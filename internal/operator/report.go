@@ -154,7 +154,7 @@ func match(m *ignore.Match) *v1alpha1.IgnoreMatch {
 	if m == nil {
 		return nil
 	}
-	return &v1alpha1.IgnoreMatch{Rule: m.Rule, Reason: m.Reason, Expires: m.Expires, Expired: m.Expired}
+	return &v1alpha1.IgnoreMatch{Rule: m.Rule, Source: m.Source, Reason: m.Reason, Expires: m.Expires, Expired: m.Expired}
 }
 
 func (r result) apply(d *v1alpha1.ReportData) {

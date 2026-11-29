@@ -16,7 +16,7 @@ func FromSpec(spec v1alpha1.IgnoreSpec, source string) []Rule {
 		if r.Name != "" {
 			name = source + "/" + r.Name
 		}
-		out[i] = Rule{Name: name, Path: r.Path, Signature: r.Signature, Image: r.Image, SHA256: r.SHA256, Reason: r.Reason, Expires: r.Expires}
+		out[i] = Rule{Name: name, Path: r.Path, Signature: r.Signature, Image: r.Image, SHA256: r.SHA256, Reason: r.Reason, Evidence: r.Evidence, Expires: r.Expires}
 	}
 	return out
 }

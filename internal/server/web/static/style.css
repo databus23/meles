@@ -265,6 +265,8 @@ button.danger { background: var(--critical); border-color: var(--critical); colo
 .field.check input { width: 18px; height: 18px; accent-color: var(--accent); }
 .optional { color: var(--muted); font-weight: 400; font-size: 0.85rem; }
 .err { color: var(--critical-ink); font-size: 0.86rem; margin: 6px 0 0; }
+.warn { color: var(--ink-2); background: var(--warning-soft); border-left: 3px solid var(--warning); padding: 4px 8px; font-size: 0.86rem; margin: 6px 0 0; }
+ul.evidence { margin: 4px 0 0; padding-left: 18px; }
 .form-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .danger-zone { max-width: 720px; border-color: var(--critical-soft); }
 .danger-zone p { color: var(--ink-2); }

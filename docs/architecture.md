@@ -330,7 +330,21 @@ are written, without a rescan: the report keeps the raw result, so a changed
 rule only re-evaluates it. Ignored entries stay visible, marked with the
 rule. Every rule needs a reason and an expiry date at most a year ahead. A
 scan error can never be ignored. The status of the rule objects lists
-invalid and expired rules.
+invalid and expired rules, and as warnings those without `sha256` and
+without evidence.
+
+Evidence (`evidence`, one checkable fact per line) is kept in the rule, not
+copied into the reports: a report holds up to 200 ignored entries and an
+object in etcd at most about 1.5 MB, so a match carries only the rule's name
+and object (`source`), and the UI looks the evidence up. meles cannot verify
+evidence itself, apart from `sha256`: the package database in an image
+(apk, dpkg) is written by the image's author and proves nothing about a
+malicious image. A rule without `sha256` ignores any content that matches
+it, so it should say why that is safe; v0.5.0 warns, from v0.6.0 on it is
+required. The mechanism follows how vulnerability teams keep VEX
+statements in Git (a decision with evidence and a hard expiry), not the VEX
+format: that is tied to CVE ids and package URLs, which malware findings
+do not have.
 
 The server can create rules from its UI (`--cluster-ignore`, chart
 `server.clusterReports.ignore`, off by default). Each rule becomes its own

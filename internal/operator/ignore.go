@@ -152,6 +152,7 @@ func (r *IgnoreStatusReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	slices.Sort(want.Problems)
 	want.Problems = slices.Compact(want.Problems)
+	want.Warnings = rules.Warnings()
 	var res ctrl.Result
 	if next := rules.NextExpiry(now); !next.IsZero() {
 		res.RequeueAfter = time.Until(next) + time.Second

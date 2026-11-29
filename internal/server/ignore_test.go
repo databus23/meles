@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -68,16 +69,22 @@ func (f *fakeIgnores) get(ns, name string) *IgnoreObject {
 func TestIgnoreRules(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	reports := &fakeReports{reports: []v1alpha1.MalwareReport{
-		malwareReport("shop", "miner", v1alpha1.StatusInfected, v1alpha1.Finding{Platform: "linux/amd64", Layer: 2, Path: "/usr/bin/xmrig", Signature: "Unix.Coinminer.Xmrig", Status: "present", SHA256: sha}),
+		malwareReport("shop", "miner", v1alpha1.StatusInfected,
+			v1alpha1.Finding{Platform: "linux/amd64", Layer: 2, Path: "/usr/bin/xmrig", Signature: "Unix.Coinminer.Xmrig", Status: "present", SHA256: sha},
+			v1alpha1.Finding{Platform: "linux/amd64", Layer: 3, Path: "/opt/test/eicar.com", Signature: "Eicar-Signature", Status: "present",
+				Ignored: &v1alpha1.IgnoreMatch{Rule: "fixtures#1", Source: "fixtures", Reason: "test fixture", Expires: "2027-06-30"}}),
 	}}
 	ignores := &fakeIgnores{objs: []IgnoreObject{{
 		Name: "known-harmless", Labels: map[string]string{"kustomize.toolkit.fluxcd.io/name": "meles"},
 		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{Path: "/usr/src/php.tar.xz", Reason: "PHP test quine", Expires: "2027-06-30"}}},
+	}, {
+		Name: "fixtures",
+		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{Path: "/opt/test/*", Reason: "test fixture", Evidence: []string{"written by the test stage of the Dockerfile"}, Expires: "2027-06-30"}}},
 	}}}
 	e := newEnv(t, func(c *Config) { c.Cluster, c.Ignores = reports, ignores })
 
 	_, out := e.do("GET", "/ignores", "", "")
-	if !strings.Contains(out, "known-harmless") || !strings.Contains(out, "Flux") || strings.Contains(out, "/ignores/delete") {
+	if !strings.Contains(out, "known-harmless") || !strings.Contains(out, "Flux") || strings.Contains(out, "/ignores/delete") || !strings.Contains(out, "no evidence") {
 		t.Errorf("list: external rule missing, or deletable:\n%s", out)
 	}
 
@@ -85,6 +92,10 @@ func TestIgnoreRules(t *testing.T) {
 	_, out = e.do("GET", "/cluster/shop/replicaset-miner-app", "", "")
 	if !strings.Contains(out, "Ignore…") || !strings.Contains(out, "namespace=shop") || !strings.Contains(out, "sha256="+sha) {
 		t.Fatal("report page without the Ignore button")
+	}
+	// The report names the rule; the page shows the rule's evidence.
+	if !strings.Contains(out, "<li>written by the test stage of the Dockerfile</li>") {
+		t.Error("report page without the evidence of the rule that ignores an entry")
 	}
 	q := url.Values{"path": {"/usr/bin/xmrig"}, "signature": {"Unix.Coinminer.Xmrig"}, "image": {"docker.io/acme/miner"}, "sha256": {sha},
 		"namespace": {"shop"}, "back": {"/cluster/shop/replicaset-miner-app"}}
@@ -126,19 +137,26 @@ func TestIgnoreRules(t *testing.T) {
 		t.Fatalf("created %+v", o)
 	}
 
-	// Cluster-wide, without the exact file; a foreign back link is dropped.
+	// Cluster-wide, without the exact file, with evidence; a foreign back
+	// link is dropped.
 	form.Set("scope", "cluster")
 	form.Del("exact")
+	form.Set("evidence", strings.Repeat("x", 501))
+	if resp, out := post(form); resp.StatusCode != http.StatusBadRequest || !strings.Contains(out, "evidence line 1: at most 500 characters") {
+		t.Errorf("long evidence: %d", resp.StatusCode)
+	}
+	form.Set("evidence", " upstream test fixture, sha256 in the release notes \r\n\n\nonly in the test stage")
 	form.Set("back", "//evil.example.com/")
 	if resp, _ := post(form); resp.Header.Get("Location") != "/ignores" {
 		t.Errorf("redirect to %s", resp.Header.Get("Location"))
 	}
-	if o := ignores.get("", uiPrefix+"2"); o == nil || o.Spec.Rules[0].SHA256 != "" || o.CreatedBy() != "unknown (no login proxy)" {
+	if o := ignores.get("", uiPrefix+"2"); o == nil || o.Spec.Rules[0].SHA256 != "" || o.CreatedBy() != "unknown (no login proxy)" ||
+		!slices.Equal(o.Spec.Rules[0].Evidence, []string{"upstream test fixture, sha256 in the release notes", "only in the test stage"}) {
 		t.Errorf("cluster rule %+v", o)
 	}
 
 	_, out = e.do("GET", "/ignores", "", "")
-	if !strings.Contains(out, "ops@example.com") || strings.Count(out, `action="/ignores/delete"`) != 2 {
+	if !strings.Contains(out, "ops@example.com") || strings.Count(out, `action="/ignores/delete"`) != 2 || !strings.Contains(out, "<li>only in the test stage</li>") {
 		t.Error("list without the UI rules or their delete buttons")
 	}
 	del := func(ns, name string) *http.Response {

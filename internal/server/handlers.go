@@ -565,9 +565,10 @@ func (s *Server) handleClusterReport(w http.ResponseWriter, r *http.Request) {
 		refresh = 10
 	}
 	s.render(w, http.StatusOK, "cluster_report", page{Title: rep.Status.Workload.Name, Nav: "cluster", Refresh: refresh, Data: map[string]any{
-		"Report":  rep,
-		"Rescan":  s.rescan,
-		"History": hist,
+		"Report":   rep,
+		"Rescan":   s.rescan,
+		"History":  hist,
+		"Evidence": s.ruleEvidence(r.Context()),
 	}})
 }
 

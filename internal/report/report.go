@@ -156,9 +156,9 @@ func ignored(w io.Writer, r *scan.Report) error {
 	if len(active) > 0 {
 		fmt.Fprintf(w, "\nIgnored by rules, not counted (%d):\n", len(active))
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "KIND\tPLATFORM\tPATH\tSIGNATURE\tRULE\tEXPIRES\tREASON")
+		fmt.Fprintln(tw, "KIND\tPLATFORM\tPATH\tSIGNATURE\tRULE\tEXPIRES\tEVIDENCE\tREASON")
 		for _, rw := range active {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", rw.kind, safe(rw.platform), safe(rw.path), safe(rw.what), safe(rw.m.Rule), rw.m.Expires, safe(truncate(rw.m.Reason, 60)))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", rw.kind, safe(rw.platform), safe(rw.path), safe(rw.what), safe(rw.m.Rule), rw.m.Expires, evidenceCount(rw.m), safe(truncate(rw.m.Reason, 60)))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -168,6 +168,19 @@ func ignored(w io.Writer, r *scan.Report) error {
 		fmt.Fprintf(w, "\nNote: ignore rule %s for %s expired on %s; the %s counts again.\n", safe(rw.m.Rule), safe(rw.path), rw.m.Expires, rw.kind)
 	}
 	return nil
+}
+
+// evidenceCount says how many evidence lines the rule has: "none" stands
+// out next to rules that carry some. The lines are in the JSON output.
+func evidenceCount(m *ignore.Match) string {
+	switch n := len(m.Evidence); n {
+	case 0:
+		return "none"
+	case 1:
+		return "1 line"
+	default:
+		return fmt.Sprintf("%d lines", n)
+	}
 }
 
 // Status describes a finding's status, e.g. "deleted in layer 4 (whiteout)".
