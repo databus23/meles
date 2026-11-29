@@ -29,7 +29,9 @@ The CRDs change (new optional fields): apply `charts/meles/crds/` before
   before (e.g. a new image version replaced the reviewed file) gives a
   warning event `IgnoredNewContent` on its object, the metric
   `meles_operator_ignored_new_content_total` and the alert
-  `MelesIgnoredNewContent`. The entry stays ignored.
+  `MelesIgnoredNewContent`. The entry stays ignored. The rule takes effect
+  at once; the warning starts after its first hour: what it ignores in that
+  hour counts as the reviewed contents.
 - The page Ignore rules shows what each rule ignores.
 
 ## v0.4.2
