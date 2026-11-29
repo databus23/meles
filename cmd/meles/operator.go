@@ -155,7 +155,7 @@ It uses the kubeconfig from KUBECONFIG or, in a pod, its service account.`,
 				return fmt.Errorf("set up controller: %w", err)
 			}
 			for _, cluster := range []bool{false, true} {
-				if err := (&operator.IgnoreStatusReconciler{Client: mgr.GetClient(), Cluster: cluster}).SetupWithManager(mgr); err != nil {
+				if err := (&operator.IgnoreStatusReconciler{Client: mgr.GetClient(), Cluster: cluster, Recorder: mgr.GetEventRecorder("meles-operator")}).SetupWithManager(mgr); err != nil {
 					return fmt.Errorf("set up ignore controller: %w", err)
 				}
 			}

@@ -131,3 +131,23 @@ tests:
       - eval_time: 35m
         alertname: MelesGateReleasedUnscanned
         exp_alerts: []
+  - name: an ignore rule ignores new content
+    interval: 1m
+    input_series:
+      - series: 'meles_operator_ignored_new_content_total{job="meles-operator-metrics"}'
+        values: '0x10 1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MelesIgnoredNewContent
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: MelesIgnoredNewContent
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: An ignore rule now ignores a file it was not reviewed for.
+              description: "Within the last hour, an ignore rule without sha256 ignored a file content besides those it had ignored before. The IgnoredNewContent events on the MalwareIgnore or ClusterMalwareIgnore name rule, file and report: check the file, then pin the rule with sha256 or add evidence."
+              url: https://meles.example/ignores
+      - eval_time: 80m
+        alertname: MelesIgnoredNewContent
+        exp_alerts: []

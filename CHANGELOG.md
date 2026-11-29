@@ -22,6 +22,15 @@ The CRDs change (new optional fields): apply `charts/meles/crds/` before
   evidence**; add it now or pin the file with `sha256`.
 - An ignored entry in a `MalwareReport` names the object of its rule
   (`ignored.source`).
+- The status of a `MalwareIgnore` or `ClusterMalwareIgnore` tells per rule
+  what it ignores in the current reports (`status.usage`), and warns about
+  rules that have ignored nothing for a week.
+- A rule without `sha256` that ignores a file content it had not ignored
+  before (e.g. a new image version replaced the reviewed file) gives a
+  warning event `IgnoredNewContent` on its object, the metric
+  `meles_operator_ignored_new_content_total` and the alert
+  `MelesIgnoredNewContent`. The entry stays ignored.
+- The page Ignore rules shows what each rule ignores.
 
 ## v0.4.2
 

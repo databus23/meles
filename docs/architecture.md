@@ -346,6 +346,23 @@ statements in Git (a decision with evidence and a hard expiry), not the VEX
 format: that is tied to CVE ids and package URLs, which malware findings
 do not have.
 
+The operator also writes what each rule ignores to the status of its object
+(`status.usage`). It counts the matches the current reports carry (by
+`source`), so there is no counter of its own that a restart could lose or
+that parallel scans would write at once; a changed report re-evaluates the
+ignore objects that can apply to it, and every object is evaluated at least
+hourly. A rule that has matched nothing for seven days gets a warning. For
+a rule without `sha256` the status keeps the contents (sha256) it has
+ignored, at most 20, oldest dropped first; a content that is not listed
+yet, once the rule had others and its first hour has passed, gives the
+event `IgnoredNewContent` and the metric. It only warns: holding such pods
+in the scan gate would stop every update of an image whose reviewed file
+changes (the PHP sources in every `php` release), and people switch off a
+gate that does that. The first hour is a learning period, as a changed
+rule re-evaluates reports one after the other with low priority. Events go
+out only after the status update succeeded, so a failed update neither
+loses nor repeats one.
+
 The server can create rules from its UI (`--cluster-ignore`, chart
 `server.clusterReports.ignore`, off by default). Each rule becomes its own
 object, not an entry in SQLite, so that the CRDs stay the only source and

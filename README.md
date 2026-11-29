@@ -724,6 +724,20 @@ NAME             RULES   PROBLEMS   AGE
 known-harmless   1                  2m
 ```
 
+The status also tells per rule what it ignores in the current reports
+(`status.usage`: entries, reports, last match) and warns about rules that
+have ignored nothing for a week: a forgotten exception could hide something
+else later. For a rule without `sha256` it keeps the file contents (sha256,
+at most 20) the rule has ignored. If such a rule later ignores a content it
+had not ignored before, for example because a new image version replaced
+the reviewed file, the operator emits a warning event `IgnoredNewContent`
+on the object, naming rule, file and report, and counts it in
+`meles_operator_ignored_new_content_total` (alert `MelesIgnoredNewContent`).
+The entry stays ignored: check the file, then pin the rule with `sha256` or
+add evidence. In the first hour after a rule appears, the contents it
+matches count as the reviewed ones. The page **Ignore rules** of the web UI
+shows the same.
+
 With `server.clusterReports.ignore=true` rules can also be created in the
 web UI: the button **Ignore…** at a finding or skipped file opens a form
 prefilled with path, signature, image and the file's sha256. Reason and
@@ -768,6 +782,7 @@ Prometheus metrics at `/metrics` on port 8080, behind the headless service
 | `meles_operator_gate_held_pods` | pods the scan gate holds |
 | `meles_operator_gate_released_total{scan}` | released pods: `complete` or `unscanned` |
 | `meles_operator_leader` | 1 on the replica that scans |
+| `meles_operator_ignored_new_content_total` | file contents an ignore rule without `sha256` ignored besides those it had ignored before |
 | `meles_operator_reports{namespace,status}` | MalwareReports in the cluster (leader only) |
 | `meles_operator_infected{namespace,report,workload_kind,workload,container,image}` | findings of each Infected report (leader only) |
 
@@ -789,6 +804,7 @@ in `charts/meles/dashboards/` for importing it by hand.
 | `MelesOperatorDown` | warning, critical with the scan gate | no operator replica reachable for 10 minutes |
 | `MelesOperatorNoLeader` | warning | no replica holds the leader lease for 10 minutes |
 | `MelesScanQueueStuck` | warning | scans queued, none finished for 30 minutes |
+| `MelesIgnoredNewContent` | warning | an ignore rule without `sha256` ignored a file content it had not ignored before |
 | `MelesGatePodsHeld` | warning | the scan gate holds pods for `gateHeldFor` (30m) |
 | `MelesGateReleasedUnscanned` | warning | the scan gate released pods without a complete scan |
 

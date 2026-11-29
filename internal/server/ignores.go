@@ -54,6 +54,21 @@ func (o IgnoreObject) Source() string {
 	return o.Namespace + "/" + o.Name
 }
 
+// UsageOf returns what rule i of the object ignores in the current reports,
+// as the operator wrote it to the status, or nil.
+func (o IgnoreObject) UsageOf(i int) *v1alpha1.RuleUsage {
+	rules := ignore.FromSpec(o.Spec, o.Source())
+	if i < 0 || i >= len(rules) {
+		return nil
+	}
+	for j := range o.Status.Usage {
+		if o.Status.Usage[j].Name == rules[i].Name {
+			return &o.Status.Usage[j]
+		}
+	}
+	return nil
+}
+
 // Managed reports whether the server created the object.
 func (o IgnoreObject) Managed() bool {
 	return o.Labels[v1alpha1.LabelManagedBy] == v1alpha1.ManagedByServer

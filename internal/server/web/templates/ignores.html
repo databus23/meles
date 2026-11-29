@@ -11,7 +11,7 @@
   {{if $d.Objects}}
   <div class="table-wrap">
   <table>
-    <thead><tr><th>Object</th><th>Rule</th><th>Reason</th><th>Expires</th><th>Origin</th><th></th></tr></thead>
+    <thead><tr><th>Object</th><th>Rule</th><th>Reason</th><th>Ignores</th><th>Expires</th><th>Origin</th><th></th></tr></thead>
     <tbody>
     {{range $o := $d.Objects}}
     {{range $i, $r := $o.Spec.Rules}}
@@ -24,13 +24,14 @@
         <div class="sub">image {{with $r.Image}}<code>{{.}}</code>{{else}}any{{end}}</div>
       </td>
       <td>{{$r.Reason}}{{template "evidence" $r.Evidence}}{{if not (or $r.SHA256 $r.Evidence)}}<div class="sub">no evidence</div>{{end}}</td>
+      <td>{{with $o.UsageOf $i}}{{if .Matches}}{{.Matches}} {{if eq .Matches 1}}entry{{else}}entries{{end}}<div class="sub">in {{.Reports}} {{if eq .Reports 1}}report{{else}}reports{{end}}{{with .Contents}} · {{len .}} {{if eq (len .) 1}}content{{else}}contents{{end}} seen{{end}}</div>{{else}}nothing{{with .LastMatched}}<div class="sub">last match {{time .Time}}</div>{{end}}{{end}}{{else}}<span class="sub">not evaluated yet</span>{{end}}</td>
       <td>{{if expired $r.Expires}}<strong>expired</strong> {{$r.Expires}}<div class="sub">counts again</div>{{else}}{{$r.Expires}}{{end}}</td>
       <td>{{if $o.Managed}}<span class="tag">UI</span><div class="sub">{{$o.CreatedBy}} · {{time $o.Created}}</div>{{else}}<span class="tag">{{$o.Origin}}</span><div class="sub">{{time $o.Created}}</div>{{end}}</td>
       <td class="actions">{{if and $o.Managed (eq $i 0)}}<form method="post" action="/ignores/delete" data-confirm="Delete this ignore rule? Matching entries count again."><input type="hidden" name="namespace" value="{{$o.Namespace}}"><input type="hidden" name="name" value="{{$o.Name}}"><button type="submit" class="secondary small">Delete</button></form>{{end}}</td>
     </tr>
     {{end}}
-    {{with $o.Status.Problems}}<tr><td></td><td colspan="5">{{range .}}<p class="err">{{.}}</p>{{end}}</td></tr>{{end}}
-    {{with $o.Status.Warnings}}<tr><td></td><td colspan="5">{{range .}}<p class="warn">{{.}}</p>{{end}}</td></tr>{{end}}
+    {{with $o.Status.Problems}}<tr><td></td><td colspan="6">{{range .}}<p class="err">{{.}}</p>{{end}}</td></tr>{{end}}
+    {{with $o.Status.Warnings}}<tr><td></td><td colspan="6">{{range .}}<p class="warn">{{.}}</p>{{end}}</td></tr>{{end}}
     {{end}}
     </tbody>
   </table>

@@ -56,10 +56,13 @@ var (
 	metricLeader = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "meles_operator_leader", Help: "1 if this replica is the leader, which scans.",
 	})
+	metricIgnoredNewContent = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "meles_operator_ignored_new_content_total", Help: "File contents an ignore rule without sha256 ignored for the first time, after it had ignored others (event IgnoredNewContent).",
+	})
 )
 
 func init() {
-	metrics.Registry.MustRegister(metricQueued, metricRunning, metricScans, metricDuration, metricHeld, metricReleased, metricLeader)
+	metrics.Registry.MustRegister(metricQueued, metricRunning, metricScans, metricDuration, metricHeld, metricReleased, metricLeader, metricIgnoredNewContent)
 }
 
 // SetLeader records that this replica became the leader.

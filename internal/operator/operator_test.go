@@ -307,7 +307,9 @@ func TestIgnoreRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Status.Rules == 1 && len(got.Status.Problems) == 1 && strings.Contains(got.Status.Problems[0], "more than a year ahead") &&
-			len(got.Status.Warnings) == 1 && strings.Contains(got.Status.Warnings[0], "rule known/hello has neither sha256 nor evidence") {
+			len(got.Status.Warnings) == 1 && strings.Contains(got.Status.Warnings[0], "rule known/hello has neither sha256 nor evidence") &&
+			len(got.Status.Usage) == 1 && got.Status.Usage[0].Name == "known/hello" && got.Status.Usage[0].Matches == 1 &&
+			got.Status.Usage[0].Reports == 1 && len(got.Status.Usage[0].Contents) == 1 && got.Status.Usage[0].Contents[0].Report == ns+"/pod-app-app" {
 			break
 		}
 		if time.Now().After(deadline) {

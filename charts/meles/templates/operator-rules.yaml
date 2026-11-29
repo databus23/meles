@@ -47,6 +47,13 @@ meles_operator_reports is the report's (honorLabels), so it selects by job. */}}
   "summary" "Image scans wait, but none finished for 30 minutes."
   "description" "Queued scans: {{ $value }}, and no scan finished within 30 minutes. Check clamd and the operator's log."
   "path" "/cluster") }}
+{{- $rules = append $rules (dict
+  "alert" "MelesIgnoredNewContent"
+  "expr" (printf "sum(increase(meles_operator_ignored_new_content_total{%s}[1h])) > 0" $job)
+  "for" "0m" "severity" "warning"
+  "summary" "An ignore rule now ignores a file it was not reviewed for."
+  "description" "Within the last hour, an ignore rule without sha256 ignored a file content besides those it had ignored before. The IgnoredNewContent events on the MalwareIgnore or ClusterMalwareIgnore name rule, file and report: check the file, then pin the rule with sha256 or add evidence."
+  "path" "/ignores") }}
 {{- if .Values.operator.gate.enabled }}
 {{- $rules = append $rules (dict
   "alert" "MelesGatePodsHeld"

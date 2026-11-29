@@ -80,11 +80,14 @@ func TestIgnoreRules(t *testing.T) {
 	}, {
 		Name: "fixtures",
 		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{Path: "/opt/test/*", Reason: "test fixture", Evidence: []string{"written by the test stage of the Dockerfile"}, Expires: "2027-06-30"}}},
+		Status: v1alpha1.IgnoreStatus{Usage: []v1alpha1.RuleUsage{{Name: "fixtures#1", Matches: 2, Reports: 1,
+			Contents: []v1alpha1.IgnoredContent{{SHA256: sha}, {SHA256: strings.Repeat("cd", 32)}}}}},
 	}}}
 	e := newEnv(t, func(c *Config) { c.Cluster, c.Ignores = reports, ignores })
 
 	_, out := e.do("GET", "/ignores", "", "")
-	if !strings.Contains(out, "known-harmless") || !strings.Contains(out, "Flux") || strings.Contains(out, "/ignores/delete") || !strings.Contains(out, "no evidence") {
+	if !strings.Contains(out, "known-harmless") || !strings.Contains(out, "Flux") || strings.Contains(out, "/ignores/delete") || !strings.Contains(out, "no evidence") ||
+		!strings.Contains(out, "2 entries<div class=\"sub\">in 1 report · 2 contents seen") || !strings.Contains(out, "not evaluated yet") {
 		t.Errorf("list: external rule missing, or deletable:\n%s", out)
 	}
 

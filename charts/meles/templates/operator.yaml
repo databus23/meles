@@ -39,6 +39,11 @@ rules:
   - apiGroups: [meles.io]
     resources: [malwareignores/status, clustermalwareignores/status]
     verbs: [update, patch]
+  # Events on ignore objects (IgnoredNewContent) in their namespace; those
+  # of ClusterMalwareIgnores go to default.
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
 ---
 # Reading the pull secrets of private images is opt-in per namespace: bind
 # this role to the operator there (see the operator's error for the
