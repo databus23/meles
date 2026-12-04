@@ -225,6 +225,14 @@ clamd:
   # Appended to clamd.conf. Changing it or detectPUA changes the signature
   # version (+config.<hash>), so all images are rescanned.
   extraConfig: ""
+  # Init container that waits for the mirror to serve all three databases
+  # before freshclam starts. Must have wget. Defaults to busybox, which is
+  # multi-arch (amd64 and arm64); override if you use a private registry.
+  waitForMirror:
+    image:
+      repository: busybox
+      tag: "1"
+      pullPolicy: IfNotPresent
   freshclam:
     # Database mirror for freshclam if mirror.enabled is false. Empty means
     # Cisco Talos directly - mind their rate limits.

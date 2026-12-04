@@ -33,8 +33,8 @@ spec:
       # no databases yet (first install, mirror restarting).
       initContainers:
         - name: wait-for-mirror
-          image: "{{ .Values.clamd.image.repository }}:{{ .Values.clamd.image.tag }}"
-          imagePullPolicy: {{ .Values.clamd.image.pullPolicy }}
+          image: "{{ .Values.clamd.waitForMirror.image.repository }}:{{ .Values.clamd.waitForMirror.image.tag }}"
+          imagePullPolicy: {{ .Values.clamd.waitForMirror.image.pullPolicy }}
           command:
             - sh
             - -c
