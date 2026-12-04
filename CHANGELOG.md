@@ -3,6 +3,20 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## Unreleased
+
+### Upgrade
+
+The `wait-for-mirror` init container of clamd now uses `busybox:1` instead
+of the clamd image. If you pull images from a private registry only, mirror
+busybox too and set `clamd.waitForMirror.image`.
+
+### Fixed
+
+- The chart works with the Debian-based ClamAV image, which also runs on
+  arm64: the `wait-for-mirror` init container no longer needs `wget` in the
+  clamd image (#17, thanks to @databus23).
+
 ## v0.5.0
 
 Ignore rules that somebody else can check: they carry evidence, and their
