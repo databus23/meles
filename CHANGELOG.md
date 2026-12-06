@@ -3,7 +3,7 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
-## Unreleased
+## v0.5.1
 
 clamd runs in an image of its own without known fixable vulnerabilities,
 and the chart works on arm64 nodes with the Debian-based ClamAV image.
@@ -38,6 +38,12 @@ and the chart works on arm64 nodes with the Debian-based ClamAV image.
 - The chart works with the Debian-based ClamAV image, which also runs on
   arm64: the `wait-for-mirror` init container no longer needs `wget` in the
   clamd image (#17, thanks to @databus23).
+
+### Dependencies
+
+- Kubernetes client libraries 0.37.3, modernc.org/sqlite 1.64.0;
+  chainguard/python, charset-normalizer 3.5.3 and packaging 26.4 in the
+  mirror image; GitHub Actions.
 
 ## v0.5.0
 
