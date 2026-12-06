@@ -55,6 +55,11 @@ kubectl -n meles port-forward svc/meles-server 8080:80   # http://localhost:8080
 The clamd image starts as root and drops privileges itself, so the namespace
 needs the `baseline` Pod Security level.
 
+The default clamd image `ghcr.io/movray/meles-clamd` is built for amd64
+only, like the official ClamAV image it is based on. On arm64 nodes use the
+Debian-based ClamAV image:
+`--set clamd.image.repository=clamav/clamav-debian,clamd.image.tag=1.4`.
+
 The operator pulls and scans the image of every pod, which counts against the
 pull limits of your registries. For permanent use, expose the UI with
 `server.httpRoute` or `server.ingress` and put a login in front of it with

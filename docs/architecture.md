@@ -135,7 +135,12 @@ Cisco Talos CDN ──▶ mirror (cvdupdate + meles mirror, once per site; YARA 
   the signed `.cvd` and `.cdiff` files and check Talos' signatures
   themselves; a mirror that ran freshclam would hand out unsigned `.cld`
   files. The file server is meles, not nginx: a general web server would
-  bring an image with its own vulnerabilities to follow.
+  bring an image with its own vulnerabilities to follow. The clamd workers
+  run `meles-clamd` (`images/clamd`): the official `clamav/clamav:1.4_base`
+  image without signature database, with its Alpine packages upgraded at
+  build time, so that a fixed CVE in busybox or OpenSSL does not wait for
+  the next build of the official image. It is scanned and signed with each
+  release like the other images, and linux/amd64 only like its base.
 - **clamd workers.** clamd needs well over 1 GB of memory with the full
   database and almost twice that during a reload, so workers run long; no
   clamd per scan. The layer cache belongs to the clients, not the workers.

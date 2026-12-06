@@ -56,8 +56,10 @@ spec:
       {{- end }}
       containers:
         - name: clamd
-          image: "{{ .Values.clamd.image.repository }}:{{ .Values.clamd.image.tag }}"
-          imagePullPolicy: {{ .Values.clamd.image.pullPolicy }}
+          {{- with .Values.clamd.image }}
+          image: "{{ .repository }}:{{ .tag | default $.Chart.AppVersion }}{{ with .digest }}@{{ . }}{{ end }}"
+          imagePullPolicy: {{ .pullPolicy }}
+          {{- end }}
           env:
             - {name: CLAMAV_NO_MILTERD, value: "true"}
           {{- if not (include "meles.clamdAuth" .) }}

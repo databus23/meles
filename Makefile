@@ -13,7 +13,7 @@ FUZZTIME       ?= 1m
 # Keep in line with GOVULNCHECK_VERSION in .github/workflows/release.yml.
 GOVULNCHECK    ?= go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
-.PHONY: build test fuzz test-integration test-envtest test-rules generate lint vuln run-server selftest image image-tarball image-mirror clean
+.PHONY: build test fuzz test-integration test-envtest test-rules generate lint vuln run-server selftest image image-tarball image-mirror image-clamd clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/meles ./cmd/meles
@@ -78,6 +78,9 @@ image-tarball:
 # Docker; the release workflow builds and publishes it for all platforms.
 image-mirror:
 	docker build -t meles-mirror:dev images/mirror
+
+image-clamd:
+	docker build --platform linux/amd64 -t meles-clamd:dev images/clamd
 
 clean:
 	rm -rf bin dist

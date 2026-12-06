@@ -158,9 +158,16 @@ clamd:
   enabled: true
   # clamd address if clamd.enabled is false, e.g. tcp://clamd.other:3310.
   address: ""
+  # The official ClamAV image (clamav/clamav:1.4_base) with its Alpine
+  # packages upgraded, built with each meles release (images/clamd in the
+  # repository); linux/amd64 only. On arm64 nodes set repository and tag,
+  # e.g. clamav/clamav-debian and "1.4".
   image:
-    repository: clamav/clamav
-    tag: "1.4"
+    repository: ghcr.io/movray/meles-clamd
+    # Defaults to the chart's appVersion.
+    tag: ""
+    # Optional, e.g. sha256:... to pin the image.
+    digest: ""
     pullPolicy: IfNotPresent
   replicas: 1
   # Data scanned per file including unpacked content (archives, packed

@@ -5,11 +5,30 @@ Notable changes and upgrade notes. The full list of commits is in each
 
 ## Unreleased
 
+clamd runs in an image of its own without known fixable vulnerabilities,
+and the chart works on arm64 nodes with the Debian-based ClamAV image.
+
 ### Upgrade
 
-The `wait-for-mirror` init container of clamd now uses `busybox:1` instead
-of the clamd image. If you pull images from a private registry only, mirror
-busybox too and set `clamd.waitForMirror.image`.
+- clamd now runs `ghcr.io/movray/meles-clamd`, its tag follows the chart's
+  `appVersion`. If you set `clamd.image.repository` (for example to
+  `clamav/clamav-debian`), set `clamd.image.tag` as well, e.g. `"1.4"`:
+  otherwise the chart's version is used as the tag of your image.
+- The `wait-for-mirror` init container of clamd now uses `busybox:1` instead
+  of the clamd image. If you pull images from a private registry only,
+  mirror busybox too and set `clamd.waitForMirror.image`.
+
+### Changed
+
+- New image `meles-clamd` for the clamd workers: the official
+  `clamav/clamav:1.4_base` image (ClamAV 1.4.7, without signature
+  database) with its Alpine packages upgraded. The official image of
+  2026-11-30 contains busybox and OpenSSL versions with known fixed
+  vulnerabilities (CVE-2026-140044, CVE-2026-107494, CVE-2026-124709). It
+  is built, scanned and signed with each release, like `meles-mirror`, and
+  linux/amd64 only like its base. `clamd.image.digest` pins it.
+- `meles-mirror` is built on the current Chainguard Python image (OpenSSL
+  4.0.4: CVE-2026-107494, CVE-2026-124709).
 
 ### Fixed
 

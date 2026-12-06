@@ -1,6 +1,6 @@
 name: release
-# A tag v* publishes a release: binaries (GoReleaser), the multi-arch images
-# (meles with ko, meles-mirror with docker buildx) and the Helm chart on
+# A tag v* publishes a release: binaries (GoReleaser), the images (meles
+# with ko, meles-mirror and meles-clamd with docker buildx) and the Helm chart on
 # ghcr.io, signed with cosign (keyless) and with
 # build provenance from GitHub. Started by hand, the workflow builds
 # everything as a dry run and publishes nothing.
@@ -29,7 +29,10 @@ jobs:
       IMAGE: ghcr.io/movray/meles
       # cvdupdate for the chart's database mirror (images/mirror).
       MIRROR_IMAGE: ghcr.io/movray/meles-mirror
-      # BuildKit for the multi-platform build of the mirror image.
+      # The chart's clamd workers (images/clamd): the official ClamAV image
+      # with upgraded Alpine packages, linux/amd64 only like its base.
+      CLAMD_IMAGE: ghcr.io/movray/meles-clamd
+      # BuildKit for the builds of the mirror and the clamd image.
       BUILDKIT_IMAGE: docker.io/moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
       CHART_REPO: oci://ghcr.io/movray/charts
       # Go tools are installed with go install: the module proxy and the
@@ -131,8 +134,8 @@ jobs:
 
       # Nothing is published that fails a scan of meles or Trivy. The images
       # are built into local OCI layouts for this; the step "Image" builds
-      # meles again and checks that it is the same, the step "Mirror image"
-      # pushes the scanned layout itself.
+      # meles again and checks that it is the same, the steps "Mirror image"
+      # and "clamd image" push the scanned layouts themselves.
       - name: Scan the images
         run: |
           set -eu
@@ -156,8 +159,18 @@ jobs:
             *) echo "no digest in the mirror's OCI layout: $digest" >&2; exit 1 ;;
           esac
           echo "MIRROR_DIGEST=$digest" >> "$GITHUB_ENV"
+          # apk upgrade runs in the image: amd64 only, no emulation.
+          docker buildx build --builder meles-build --platform=linux/amd64 \
+            --provenance=false --sbom=false -t "$CLAMD_IMAGE:$VERSION" \
+            --output "type=oci,dest=$OUT/clamd-layout,tar=false" images/clamd
+          digest="$(jq -r '.manifests[0].digest' "$OUT/clamd-layout/index.json")"
+          case "$digest" in
+            sha256:*) ;;
+            *) echo "no digest in the clamd image's OCI layout: $digest" >&2; exit 1 ;;
+          esac
+          echo "CLAMD_DIGEST=$digest" >> "$GITHUB_ENV"
           go build -o "$OUT/meles" ./cmd/meles
-          hack/ci/self-scan.sh "$OUT/meles" "$OUT/layout" "$OUT/mirror-layout"
+          hack/ci/self-scan.sh "$OUT/meles" "$OUT/layout" "$OUT/mirror-layout" "$OUT/clamd-layout"
 
       # Image and chart first: the GitHub release names both, so it is only
       # created once they exist.
@@ -219,6 +232,29 @@ jobs:
         with:
           subject-name: ${{ env.MIRROR_IMAGE }}
           subject-digest: ${{ env.MIRROR_DIGEST }}
+          push-to-registry: true
+
+      - name: clamd image
+        if: env.PUBLISH == 'true'
+        run: |
+          set -eu
+          tags="$VERSION"
+          case "$VERSION" in *-*) ;; *) tags="$tags,latest" ;; esac
+          oras cp -r --from-oci-layout "$OUT/clamd-layout:$VERSION" "$CLAMD_IMAGE:$tags" | tee "$OUT/clamd-push.log"
+          digest="$(sed -n 's/^Digest: //p' "$OUT/clamd-push.log")"
+          if [ "$digest" != "$CLAMD_DIGEST" ]; then
+            echo "clamd image $digest is not the scanned image $CLAMD_DIGEST" >&2
+            exit 1
+          fi
+      - name: Sign clamd image
+        if: env.PUBLISH == 'true'
+        run: cosign sign --yes "$CLAMD_IMAGE@$CLAMD_DIGEST"
+      - name: clamd image provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.CLAMD_IMAGE }}
+          subject-digest: ${{ env.CLAMD_DIGEST }}
           push-to-registry: true
 
       - name: Chart

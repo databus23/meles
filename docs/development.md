@@ -11,8 +11,9 @@ Building, testing and releasing meles. How it works inside is described in
 - no Docker for meles itself: its image is built with
   [ko](https://ko.build), the operator tests run against envtest's API
   server and etcd, and test images come from an in-memory registry. Only
-  the mirror's cvdupdate image (`images/mirror`, `make image-mirror`) is
-  built with Docker.
+  the mirror's cvdupdate image (`images/mirror`, `make image-mirror`) and
+  the clamd image (`images/clamd`, `make image-clamd`) are built with
+  Docker.
 
 ## Make targets
 
@@ -30,6 +31,7 @@ make run-server         # web UI on http://127.0.0.1:8080, database meles.db
 make image              # build and push the multi-arch image with ko
 make image-tarball      # build the image into dist/meles.tar, no push
 make image-mirror       # the mirror's cvdupdate image, meles-mirror:dev (Docker)
+make image-clamd        # the clamd image, meles-clamd:dev (Docker, linux/amd64)
 ```
 
 ## Tests
@@ -137,7 +139,8 @@ hack/yara/check-clamav.sh charts/meles/rules/*.yar  # every rule loads in ClamAV
 hack/yara/check-yarax.sh yr charts/meles/rules/*.yar  # compiles in YARA-X (warnings allowed)
 ```
 
-CI runs all three (the ClamAV check in the deployed `clamav/clamav` image).
+CI runs all three (the ClamAV check in the official `clamav/clamav` image,
+the base of `meles-clamd`).
 
 ## Images and releases
 
@@ -148,8 +151,10 @@ Pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`, a pre-release that does not move
 1. ko builds the image for linux/amd64 and linux/arm64 on
    `cgr.dev/chainguard/static` (non-root, with an SPDX SBOM attached) and
    pushes `ghcr.io/movray/meles:X.Y.Z`; docker buildx builds the mirror's
-   cvdupdate image from `images/mirror` and oras pushes it as
-   `ghcr.io/movray/meles-mirror:X.Y.Z`;
+   cvdupdate image from `images/mirror` and the clamd image from
+   `images/clamd` (the official ClamAV image with upgraded Alpine packages,
+   linux/amd64 only), and oras pushes them as
+   `ghcr.io/movray/meles-mirror:X.Y.Z` and `ghcr.io/movray/meles-clamd:X.Y.Z`;
 2. helm packages the chart with version and `appVersion` `X.Y.Z` and pushes
    it to `oci://ghcr.io/movray/charts/meles`;
 3. images and chart are signed with cosign (keyless) and get build
@@ -168,13 +173,13 @@ Pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`, a pre-release that does not move
 Write the `CHANGELOG.md` section before tagging: a final release without
 one fails before anything is published. Pre-releases may leave it out.
 
-Before anything is published, `hack/ci/self-scan.sh` scans both images from
+Before anything is published, `hack/ci/self-scan.sh` scans all three images from
 local OCI layouts: meles with clamd, the full signature database and the
 chart's YARA rules on all platforms, Trivy for fixed vulnerabilities of
 severity HIGH or CRITICAL on linux/amd64. A finding, a skipped file or an
 error stops the release. The published meles image is built again and must
-have the digest of the scanned one; the mirror image is pushed from the
-scanned layout itself. Each run, the dry run as well, downloads the
+have the digest of the scanned one; the mirror and clamd images are pushed
+from the scanned layouts themselves. Each run, the dry run as well, downloads the
 signature database from Cisco Talos, so do not start it in a loop.
 
 Image and chart come first, so a release never names an image that does not

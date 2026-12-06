@@ -534,6 +534,11 @@ kubectl -n meles port-forward svc/meles-server 8080:80
 The clamd image starts as root and drops privileges itself, so the namespace
 needs the `baseline` Pod Security level, not `restricted`.
 
+The default clamd image `ghcr.io/movray/meles-clamd` is built for amd64
+only, like the official ClamAV image it is based on. On arm64 nodes use the
+Debian-based ClamAV image:
+`--set clamd.image.repository=clamav/clamav-debian,clamd.image.tag=1.4`.
+
 Important values (see `charts/meles/values.yaml`):
 
 | Value | Default | |
@@ -1043,7 +1048,9 @@ privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Apache-2.0. The `clamav/clamav` image used for the workers contains ClamAV,
-which is licensed under GPLv2. The YARA rules in `charts/meles/rules` keep
+Apache-2.0. The `meles-clamd` image used for the workers is the official
+`clamav/clamav` image with upgraded Alpine packages; it contains ClamAV,
+which is licensed under GPLv2 (source:
+[Cisco-Talos/clamav](https://github.com/Cisco-Talos/clamav)). The YARA rules in `charts/meles/rules` keep
 the licenses of their sources (Detection Rule License 1.1, BSD-2-Clause,
 Apache-2.0), see the README there.
