@@ -163,6 +163,11 @@ Cisco Talos CDN ──▶ mirror (cvdupdate + meles mirror, once per site; YARA 
   time clamd answers again after it did not, and once when the proxy
   starts; a reload takes its baseline first. The cost is one extra reload,
   with its memory peak, per start (`--reload-on-start`, on by default).
+  Reported upstream in
+  [Cisco-Talos/clamav#1367](https://github.com/Cisco-Talos/clamav/issues/1367),
+  fix proposed in
+  [#1965](https://github.com/Cisco-Talos/clamav/pull/1965); the workaround
+  can go once all clamd images the chart supports contain the fix.
 - **YARA rules.** See [YARA rules](#yara-rules).
 - **Server.** Server-rendered pages (`html/template`, embedded), no JS
   framework, no CDN, strict CSP; JavaScript only as an enhancement. One

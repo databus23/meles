@@ -16,6 +16,10 @@
 // is starting is never loaded: clamd keeps the old one until the next
 // update, while the files, and the rules hash, already show the new one.
 // A reload takes its baseline first and loads afterwards.
+//
+// Reported upstream in https://github.com/Cisco-Talos/clamav/issues/1367,
+// fix proposed in https://github.com/Cisco-Talos/clamav/pull/1965. The
+// workaround can go once all clamd images the chart supports contain it.
 package clamdproxy
 
 import (
