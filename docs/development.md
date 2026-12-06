@@ -22,6 +22,7 @@ make build              # bin/meles
 make test               # unit tests (race detector)
 make fuzz               # the layer extractor, 1 minute per target (FUZZTIME=5m)
 make test-integration   # against a real clamd (CLAMD=unix:///run/clamav/clamd.ctl)
+make test-reload        # reload tests of clamd-proxy against a clamd of their own in Docker
 make test-envtest       # operator and cluster-report tests against a real API server and etcd (downloads them)
 make test-rules         # the chart's Prometheus alerts with promtool (PROMTOOL=<path>)
 make generate           # deepcopy functions and the CRD after changing api/v1alpha1
@@ -44,6 +45,12 @@ make image-clamd        # the clamd image, meles-clamd:dev (Docker, linux/amd64)
   `CLAMD`). There is no testcontainers: clamd runs separately, for example
   with Docker. `MELES_TEST_YARA=1` also checks the chart's YARA rules, which
   the clamd must have loaded.
+- **Reload tests** of the clamd-proxy (`make test-reload`) need a clamd
+  whose database directory they write: `hack/ci/reload-clamd.sh` starts one
+  in Docker as the calling user, with a database of test signatures only.
+  Its daily database is an unsigned `daily.cud` (clamd checks the signature
+  of `.cvd` files), so that `VERSION` carries a daily version as in
+  production. CI runs them in the selftest job.
 - **A minimal clamd**: `hack/ci/mini-clamd.sh <dir> [port]` writes a
   database with only an EICAR hash signature and the chart's YARA rules, and
   a `clamd.conf` for TCP. It starts in seconds and is enough for the

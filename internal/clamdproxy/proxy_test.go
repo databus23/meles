@@ -57,6 +57,12 @@ func (f *fakeClamd) serve(conn net.Conn) {
 		case "zVERSION":
 			fmt.Fprint(conn, "ClamAV 1.4.3/28159/Tue Oct 20 08:24:12 2026\x00")
 			return
+		case "zPING":
+			fmt.Fprint(conn, "PONG\x00")
+			return
+		case "zRELOAD":
+			fmt.Fprint(conn, "RELOADING\x00")
+			return
 		case "zIDSESSION":
 		case "zEND":
 			return
@@ -114,6 +120,16 @@ func setup(t *testing.T, opts ...func(*Proxy)) *env {
 		}
 	}()
 
+	e := startProxy(t, "unix://"+upSock, opts...)
+	e.clamd = fc
+	return e
+}
+
+// startProxy runs a proxy in front of upstream with a self-signed
+// certificate and the token "secret-1".
+func startProxy(t *testing.T, upstream string, opts ...func(*Proxy)) *env {
+	t.Helper()
+	dir := t.TempDir()
 	certFile, keyFile, roots := selfSigned(t, dir)
 	tokenFile := filepath.Join(dir, "token")
 	if err := os.WriteFile(tokenFile, []byte("secret-1\n"), 0o600); err != nil {
@@ -123,7 +139,7 @@ func setup(t *testing.T, opts ...func(*Proxy)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &Proxy{Upstream: "unix://" + upSock, CertFile: certFile, KeyFile: keyFile, TokenFile: tokenFile, AuthTimeout: 2 * time.Second}
+	p := &Proxy{Upstream: upstream, CertFile: certFile, KeyFile: keyFile, TokenFile: tokenFile, AuthTimeout: 2 * time.Second}
 	for _, o := range opts {
 		o(p)
 	}
@@ -136,7 +152,7 @@ func setup(t *testing.T, opts ...func(*Proxy)) *env {
 			t.Errorf("Serve: %v", err)
 		}
 	})
-	return &env{addr: ln.Addr().String(), roots: roots, tokenFile: tokenFile, clamd: fc}
+	return &env{addr: ln.Addr().String(), roots: roots, tokenFile: tokenFile}
 }
 
 func (e *env) client(t *testing.T, token string) *clamd.Client {
@@ -377,5 +393,81 @@ func TestProxyVersionWithRules(t *testing.T) {
 	defer sess.Close()
 	if sig, err := sess.Scan(context.Background(), strings.NewReader("EVIL")); err != nil || sig != "Fake.Evil" {
 		t.Errorf("scan = %q, %v", sig, err)
+	}
+}
+
+// count returns how often cmd was received.
+func (f *fakeClamd) count(cmd string) int {
+	n := 0
+	for _, c := range f.commands() {
+		if c == cmd {
+			n++
+		}
+	}
+	return n
+}
+
+func TestReloadOnStart(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "clamd.sock")
+	fc := &fakeClamd{}
+	// listen starts the fake clamd; the returned function stops it, as a
+	// restart of the clamd container would.
+	listen := func() func() {
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go fc.serve(c)
+			}
+		}()
+		return func() { ln.Close() }
+	}
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("timeout waiting for %s; %d PINGs, %d RELOADs", what, fc.count("zPING"), fc.count("zRELOAD"))
+			}
+		}
+	}
+	reloads := func() int { return fc.count("zRELOAD") }
+
+	// clamd is still loading when the proxy starts: nothing to reload yet.
+	startProxy(t, "unix://"+sock, func(p *Proxy) { p.ReloadOnStart, p.WatchInterval = true, 10*time.Millisecond })
+	time.Sleep(50 * time.Millisecond)
+	if n := reloads(); n != 0 {
+		t.Fatalf("%d RELOADs while clamd is down", n)
+	}
+
+	stop := listen()
+	waitFor("RELOAD after clamd's start", func() bool { return reloads() == 1 })
+	pings := fc.count("zPING")
+	waitFor("further PINGs", func() bool { return fc.count("zPING") >= pings+5 })
+	if n := reloads(); n != 1 {
+		t.Fatalf("%d RELOADs while clamd stays up, want 1", n)
+	}
+
+	// clamd restarts.
+	stop()
+	time.Sleep(50 * time.Millisecond)
+	stop = listen()
+	defer stop()
+	waitFor("RELOAD after clamd's restart", func() bool { return reloads() == 2 })
+}
+
+func TestNoReloadByDefault(t *testing.T) {
+	e := setup(t)
+	if _, err := e.client(t, "secret-1").Version(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if cmds := e.clamd.commands(); len(cmds) != 1 || cmds[0] != "zVERSION" {
+		t.Errorf("commands %q, want only the client's VERSION", cmds)
 	}
 }

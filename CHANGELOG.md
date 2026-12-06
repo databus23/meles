@@ -3,6 +3,20 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## Unreleased
+
+### Fixed
+
+- clamd could keep an old signature database after a restart: when
+  freshclam replaced a database while clamd was still loading, clamd never
+  loaded the new one until the next update, while the YARA rules hash in
+  `VERSION` already named the new rules, so reports could name rules they
+  were not scanned with. This happens when the clamd container restarts in
+  a running pod and an update is due, for example after a node was off.
+  The clamd-proxy now makes clamd reload its database each time clamd
+  becomes reachable (`--reload-on-start`, on by default). It costs one
+  extra reload, with its memory peak, per start of clamd.
+
 ## v0.5.1
 
 clamd runs in an image of its own without known fixable vulnerabilities,

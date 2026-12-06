@@ -13,7 +13,7 @@ FUZZTIME       ?= 1m
 # Keep in line with GOVULNCHECK_VERSION in .github/workflows/release.yml.
 GOVULNCHECK    ?= go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
-.PHONY: build test fuzz test-integration test-envtest test-rules generate lint vuln run-server selftest image image-tarball image-mirror image-clamd clean
+.PHONY: build test fuzz test-integration test-reload test-envtest test-rules generate lint vuln run-server selftest image image-tarball image-mirror image-clamd clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/meles ./cmd/meles
@@ -30,6 +30,16 @@ fuzz:
 # Needs a running clamd.
 test-integration:
 	MELES_TEST_CLAMD=$(CLAMD) go test -race -tags integration ./...
+
+# The reload tests of clamd-proxy against a clamd of their own in Docker
+# (hack/ci/reload-clamd.sh), with a database directory they write.
+RELOAD_DIR     ?= /tmp/meles-reload-clamd
+CLAMAV_IMAGE   ?= $(shell sed -n 's/^FROM //p' images/clamd/Dockerfile)
+test-reload:
+	CLAMAV_IMAGE=$(CLAMAV_IMAGE) hack/ci/reload-clamd.sh $(RELOAD_DIR) 3312
+	MELES_TEST_CLAMD_RELOAD=tcp://127.0.0.1:3312 MELES_TEST_CLAMD_RELOAD_DB=$(RELOAD_DIR)/db \
+		go test -race -count=1 -tags integration -run Reload -v ./internal/clamdproxy/; \
+		rc=$$?; docker rm -f meles-reload-clamd >/dev/null; exit $$rc
 
 # The operator and cluster-report tests need a real API server and etcd (no Docker); without
 # KUBEBUILDER_ASSETS they are skipped by `make test`.

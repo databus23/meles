@@ -151,6 +151,18 @@ Cisco Talos CDN ──▶ mirror (cvdupdate + meles mirror, once per site; YARA 
   127.0.0.1 in its pod, so the image's probes keep working. It also
   appends a hash of the YARA rules in clamd's database directory to the
   `VERSION` reply (see [YARA rules](#yara-rules)).
+- **Reload after clamd's start.** clamd takes the baseline for its
+  `SelfCheck` only after its initial load (ClamAV 1.4, `clamd/clamd.c`). A
+  database that freshclam replaces while clamd is starting is therefore
+  never loaded, and freshclam's `NotifyClamd` finds no socket yet: clamd
+  keeps the old database until the next update, while the files on disk,
+  and the rules hash in `VERSION`, already show the new one. This happens
+  whenever the clamd container restarts in a pod that keeps its database
+  (`emptyDir`) and an update is due, for example after a node was off for a
+  day. The clamd-proxy pings clamd every 2 seconds and sends `RELOAD` each
+  time clamd answers again after it did not, and once when the proxy
+  starts; a reload takes its baseline first. The cost is one extra reload,
+  with its memory peak, per start (`--reload-on-start`, on by default).
 - **YARA rules.** See [YARA rules](#yara-rules).
 - **Server.** Server-rendered pages (`html/template`, embedded), no JS
   framework, no CDN, strict CSP; JavaScript only as an enhancement. One
@@ -189,9 +201,13 @@ signatures is compared), and `yr check` must pass.
   verdict on files that were clean before, so they must reach the layer cache
   and the rescans like new rules. Limits stay out, because what they stop is
   reported as skipped, and with the default options the suffix is left out, so
-  an upgrade does not rescan everything. A report carries the rules version
-  only if the scanning clamd has the rules, and rescans and layer caches
-  follow without a mechanism of their own. If the rules cannot be read the
+  an upgrade does not rescan everything. Rescans and layer caches follow
+  without a mechanism of their own. The hash describes the files, not what
+  clamd has loaded: while clamd reloads after a change (seconds to about a
+  minute with the full database), `VERSION` already names the new rules.
+  clamd reports neither the rules it loaded nor the end of a reload; closing
+  this window needs a check scan against a marker rule. clamd starting with
+  old rules is covered by the reload after its start (see above). If the rules cannot be read the
   proxy sends no reply rather than a version without them. Rejected: the
   hash as a value of the chart (it would exist before the rules reach
   clamd). Without the proxy new rules do not trigger rescans.

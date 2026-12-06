@@ -169,5 +169,7 @@ jobs:
           done
           exit $fail
       - run: MELES_TEST_YARA=1 make test-integration CLAMD="$MELES_CLAMD"
+      # A second clamd whose database the reload tests of clamd-proxy write.
+      - run: make test-reload CLAMAV_IMAGE="$CLAMAV_IMAGE"
       - if: failure()
         run: docker logs clamd

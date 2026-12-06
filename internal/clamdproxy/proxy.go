@@ -9,6 +9,13 @@
 // <date>"). Clients use the signature version as cache and rescan key, so
 // changed rules count like a signature update. ConfigHash goes into the same
 // place as "+config.<hash>".
+//
+// With ReloadOnStart, the proxy makes clamd reload its database once each
+// time clamd becomes reachable. clamd takes the baseline for SelfCheck only
+// after its initial load, so a database that freshclam replaces while clamd
+// is starting is never loaded: clamd keeps the old one until the next
+// update, while the files, and the rules hash, already show the new one.
+// A reload takes its baseline first and loads afterwards.
 package clamdproxy
 
 import (
@@ -74,7 +81,12 @@ type Proxy struct {
 	// into VERSION as well, so that a changed option triggers rescans. Empty
 	// for the default options. Hexadecimal, see ValidConfigHash.
 	ConfigHash string
-	Logger     *slog.Logger
+	// ReloadOnStart sends RELOAD to clamd whenever it answers PING again
+	// after it did not (and once when the proxy starts), see the package
+	// documentation. WatchInterval is the time between two PINGs; default 2s.
+	ReloadOnStart bool
+	WatchInterval time.Duration
+	Logger        *slog.Logger
 
 	cert   reloader[tls.Certificate]
 	tokens reloader[[][32]byte]
@@ -109,6 +121,9 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	if p.ReloadOnStart {
+		wg.Go(func() { p.watch(ctx) })
+	}
 	for {
 		conn, err := tln.Accept()
 		if err != nil {
@@ -208,6 +223,67 @@ func (p *Proxy) handle(ctx context.Context, conn *tls.Conn) {
 	}
 	up.Close()
 	<-done
+}
+
+// watch pings clamd every WatchInterval and sends RELOAD each time clamd
+// answers after it did not, until ctx is done.
+func (p *Proxy) watch(ctx context.Context) {
+	interval := p.WatchInterval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	up := false
+	for {
+		if reply, err := p.command(ctx, "PING"); err != nil || reply != "PONG" {
+			up = false
+		} else if !up {
+			// up only once the reload is requested: if RELOAD fails, the
+			// next PING tries again.
+			reply, err := p.command(ctx, "RELOAD")
+			switch {
+			case err != nil:
+				p.Logger.Warn("reload clamd's database after its start", "err", err)
+			case reply != "RELOADING":
+				p.Logger.Warn("reload clamd's database after its start", "reply", reply)
+			default:
+				p.Logger.Info("clamd is up, reloading its database once, in case it changed during clamd's start")
+				up = true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// command sends one z-command to clamd on a connection of its own and
+// returns the reply without the terminating NUL.
+func (p *Proxy) command(ctx context.Context, cmd string) (string, error) {
+	network, address, err := p.upstream()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	if _, err := fmt.Fprintf(conn, "z%s\x00", cmd); err != nil {
+		return "", err
+	}
+	reply, err := bufio.NewReader(io.LimitReader(conn, 1024)).ReadString(0)
+	if err != nil {
+		return "", fmt.Errorf("%s: read reply: %w", cmd, err)
+	}
+	return strings.TrimSuffix(reply, "\x00"), nil
 }
 
 // version forwards VERSION and appends the hashes of the rules and of the

@@ -28,7 +28,11 @@ Clients connect with --clamd tls://host:port and MELES_CLAMD_TOKEN.
 
 With --rules-dir, VERSION replies carry a hash of the YARA rules clamd loads
 (ClamAV 1.4.6/28164+rules.<hash>/...); --config-hash adds +config.<hash> the
-same way. Results are rescanned when one of them changes.`,
+same way. Results are rescanned when one of them changes.
+
+With --reload-on-start (default), the proxy makes clamd reload its database
+each time clamd becomes reachable: clamd misses a database that freshclam
+replaces while clamd is starting.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if p.CertFile == "" || p.KeyFile == "" || p.TokenFile == "" {
@@ -58,5 +62,6 @@ same way. Results are rescanned when one of them changes.`,
 	fs.IntVar(&p.MaxConns, "max-connections", 100, "concurrent client connections (0 = no limit)")
 	fs.StringVar(&p.RulesDir, "rules-dir", "", "clamd's database directory: VERSION replies get a hash of the YARA rules in it, so that changed rules trigger rescans")
 	fs.StringVar(&p.ConfigHash, "config-hash", "", "hash of the clamd options that change verdicts: goes into VERSION replies, so that a changed option triggers rescans")
+	fs.BoolVar(&p.ReloadOnStart, "reload-on-start", true, "send RELOAD to clamd each time it becomes reachable, so that a database replaced during clamd's start is loaded")
 	return cmd
 }
