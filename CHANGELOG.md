@@ -3,7 +3,16 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
-## Unreleased
+## v0.5.2
+
+clamd no longer keeps an old signature database after a restart.
+
+### Upgrade
+
+Nothing to do: the fix is in the clamd-proxy sidecar and on by default.
+With `clamd.auth.enabled: false` there is no proxy and no fix; send clamd one
+`RELOAD` after each start yourself, or upgrade ClamAV once it contains the
+fix (Cisco-Talos/clamav#1965).
 
 ### Fixed
 
