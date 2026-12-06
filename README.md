@@ -1049,8 +1049,9 @@ privately, see [SECURITY.md](SECURITY.md).
 ## License
 
 Apache-2.0. The `meles-clamd` image used for the workers is the official
-`clamav/clamav` image with upgraded Alpine packages; it contains ClamAV,
-which is licensed under GPLv2 (source:
-[Cisco-Talos/clamav](https://github.com/Cisco-Talos/clamav)). The YARA rules in `charts/meles/rules` keep
-the licenses of their sources (Detection Rule License 1.1, BSD-2-Clause,
-Apache-2.0), see the README there.
+`clamav/clamav` image with upgraded Alpine packages. It contains ClamAV,
+licensed under GPLv2, and Alpine packages such as busybox; where to find
+their source code is described in
+[images/clamd](images/clamd/README.md#licenses-and-source-code). The YARA
+rules in `charts/meles/rules` keep the licenses of their sources (Detection
+Rule License 1.1, BSD-2-Clause, Apache-2.0), see the README there.

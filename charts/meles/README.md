@@ -109,6 +109,8 @@ the [Kubernetes section of the README](https://github.com/movray/meles#kubernete
 ## License
 
 Apache-2.0. The ClamAV signatures are downloaded at runtime from Cisco Talos
-and subject to their terms. The YARA rules keep the licenses of their
-sources, listed in
+and subject to their terms. The clamd image `meles-clamd` contains ClamAV
+and Alpine packages under the GPL; their sources are listed in
+[images/clamd](https://github.com/movray/meles/tree/main/images/clamd#licenses-and-source-code).
+The YARA rules keep the licenses of their sources, listed in
 [charts/meles/rules](https://github.com/movray/meles/tree/main/charts/meles/rules#readme).

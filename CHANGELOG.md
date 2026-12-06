@@ -20,6 +20,9 @@ and the chart works on arm64 nodes with the Debian-based ClamAV image.
 
 ### Changed
 
+- `images/clamd/README.md` lists the licenses in `meles-clamd` and where
+  to find the source code of its GPL software, with a written offer to
+  provide it on request.
 - New image `meles-clamd` for the clamd workers: the official
   `clamav/clamav:1.4_base` image (ClamAV 1.4.7, without signature
   database) with its Alpine packages upgraded. The official image of
