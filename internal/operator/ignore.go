@@ -190,8 +190,6 @@ func (r *IgnoreStatusReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	slices.Sort(want.Problems)
 	want.Problems = slices.Compact(want.Problems)
-	activeRules, _ := ignore.New(active, source, now)
-	want.Warnings = activeRules.Warnings()
 
 	var reports v1alpha1.MalwareReportList
 	var opts []client.ListOption
@@ -203,7 +201,7 @@ func (r *IgnoreStatusReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	}
 	usage, fresh, unused := ruleUsage(active, source, reports.Items, status.Usage, now)
 	want.Usage = usage
-	want.Warnings = append(want.Warnings, unused...)
+	want.Warnings = unused
 
 	res := ctrl.Result{RequeueAfter: usageEvery}
 	if next := rules.NextExpiry(now); !next.IsZero() && time.Until(next) < usageEvery {

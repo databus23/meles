@@ -29,10 +29,18 @@ Security level.
   instead of `baseline`.
 - `imagePullSecrets` now also apply to the clamd pod without
   `clamd.auth`.
+- **Ignore rules without `sha256` need `evidence`**, as announced in v0.5.0.
+  Before upgrading, look for the warning "has neither sha256 nor evidence"
+  under `status.warnings` of your `MalwareIgnore` and
+  `ClusterMalwareIgnore` objects (or on stderr for `--ignorefile`) and add
+  evidence or `sha256`. After the upgrade such a rule is listed under
+  `status.problems` and no longer applied: what it ignored counts again,
+  and with the scan gate on, pods with those findings are held. An ignore
+  file with such a rule fails with exit code 2.
 
 ### Changed
 
-- New `meles-clamd` image: ClamAV from the Alpine 3.24 packages on a
+- New `meles-clamd` image: ClamAV from the Alpine 3.25 packages on a
   minimal root file system, linux/amd64 and linux/arm64, installed by apk
   on the build machine without emulation. With its own `clamd.conf` and
   `freshclam.conf`, it also runs on its own (see `images/clamd/README.md`).

@@ -282,8 +282,8 @@ func TestIgnoreRules(t *testing.T) {
 	rules := &v1alpha1.ClusterMalwareIgnore{
 		ObjectMeta: metav1.ObjectMeta{Name: "known"},
 		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{
-			{Name: "hello", Path: "/etc/hello.txt", Reason: "test file", Expires: expires},
-			{Path: "/never", Reason: "too long", Expires: time.Now().AddDate(2, 0, 0).Format("2006-01-02")},
+			{Name: "hello", Path: "/etc/hello.txt", Reason: "test file", Evidence: []string{"written by the test"}, Expires: expires},
+			{Path: "/never", Reason: "too long", Evidence: []string{"written by the test"}, Expires: time.Now().AddDate(2, 0, 0).Format("2006-01-02")},
 		}},
 	}
 	e.create(t, rules)
@@ -299,7 +299,7 @@ func TestIgnoreRules(t *testing.T) {
 	}
 
 	// The invalid rule is not in effect, and the status says why. The valid
-	// one has neither sha256 nor evidence: a warning.
+	// one matches: no warning.
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		var got v1alpha1.ClusterMalwareIgnore
@@ -307,7 +307,7 @@ func TestIgnoreRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Status.Rules == 1 && len(got.Status.Problems) == 1 && strings.Contains(got.Status.Problems[0], "more than a year ahead") &&
-			len(got.Status.Warnings) == 1 && strings.Contains(got.Status.Warnings[0], "rule known/hello has neither sha256 nor evidence") &&
+			len(got.Status.Warnings) == 0 &&
 			len(got.Status.Usage) == 1 && got.Status.Usage[0].Name == "known/hello" && got.Status.Usage[0].Matches == 1 &&
 			got.Status.Usage[0].Reports == 1 && len(got.Status.Usage[0].Contents) == 1 && got.Status.Usage[0].Contents[0].Report == ns+"/pod-app-app" {
 			break

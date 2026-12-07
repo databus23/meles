@@ -53,8 +53,8 @@ type Rule struct {
 	// Evidence that somebody else can check, one fact per line: what was
 	// looked at and where, e.g. "file matches the sha256 published in the
 	// upstream release v1.2.3" or "ClamAV false positive report #1234". A
-	// rule without SHA256 ignores whatever content matches it, so it should
-	// say why that is safe (see Rules.Warnings).
+	// rule without SHA256 ignores whatever content matches it, so it needs
+	// evidence that says why that is safe.
 	Evidence []string `json:"evidence,omitempty"`
 	// Expires is the last day the rule applies, YYYY-MM-DD (required).
 	Expires string `json:"expires"`
@@ -182,6 +182,9 @@ func compile(r Rule, now time.Time) (compiled, error) {
 	}
 	if r.Path == "" && r.Signature == "" && r.SHA256 == "" {
 		return c, errors.New("set at least one of path, signature and sha256; a rule must not ignore everything in an image")
+	}
+	if r.SHA256 == "" && len(r.Evidence) == 0 {
+		return c, errors.New("evidence is required for a rule without sha256: it ignores any content that matches it, also a file that later replaces the reviewed one; say why that is safe, or pin the file with sha256")
 	}
 	day, err := time.Parse(dateLayout, r.Expires)
 	if err != nil {
@@ -313,21 +316,4 @@ func (rs *Rules) NextExpiry(now time.Time) time.Time {
 		}
 	}
 	return next
-}
-
-// Warnings returns a note for every rule that is in effect but weak: a rule
-// without SHA256 ignores any content that matches its path, signature and
-// image, also a file that replaces the one that was reviewed. Such a rule
-// should carry evidence; from v0.6.0 on it will need it.
-func (rs *Rules) Warnings() []string {
-	if rs == nil {
-		return nil
-	}
-	var out []string
-	for _, c := range rs.rules {
-		if c.SHA256 == "" && len(c.Evidence) == 0 {
-			out = append(out, fmt.Sprintf("rule %s has neither sha256 nor evidence: it ignores any content that matches it; add evidence (required for rules without sha256 from v0.6.0) or pin the file with sha256", c.Name))
-		}
-	}
-	return out
 }

@@ -70,7 +70,7 @@ the CVEs and the malware findings, and SBOM requests are passed through.`,
 			}
 			var rules *ignore.Rules
 			if ignoreF != "" {
-				if rules, err = loadIgnoreFile(ignoreF, log); err != nil {
+				if rules, err = loadIgnoreFile(ignoreF); err != nil {
 					return err
 				}
 			}

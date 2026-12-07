@@ -99,7 +99,7 @@ lost its signatures. A failed selftest does not make the server unready.`,
 			}
 			if ignoreF != "" {
 				// Fail at start on an invalid file; every run reads it again.
-				if _, err := loadIgnoreFile(ignoreF, log); err != nil {
+				if _, err := loadIgnoreFile(ignoreF); err != nil {
 					return err
 				}
 			}

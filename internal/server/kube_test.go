@@ -110,12 +110,12 @@ func TestKubeReports(t *testing.T) {
 	// Ignore rules: one applied with kubectl, two created from the UI.
 	expires := time.Now().AddDate(0, 1, 0).Format("2006-01-02")
 	external := &v1alpha1.ClusterMalwareIgnore{ObjectMeta: metav1.ObjectMeta{Name: "known-harmless"},
-		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{Path: "/usr/src/php.tar.xz", Reason: "PHP test quine", Expires: expires}}}}
+		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{Path: "/usr/src/php.tar.xz", Reason: "PHP test quine", Evidence: []string{"php-src test file"}, Expires: expires}}}}
 	if err := c.Create(ctx, external); err != nil {
 		t.Fatal(err)
 	}
 	ign := k.Ignores()
-	rule := v1alpha1.IgnoreRule{Path: "/usr/bin/xmrig", Reason: "miner detector test data", Expires: expires}
+	rule := v1alpha1.IgnoreRule{Path: "/usr/bin/xmrig", Reason: "miner detector test data", Evidence: []string{"test data of the miner detector"}, Expires: expires}
 	local, err := ign.Create(ctx, "shop", rule, "ops@example.com")
 	if err != nil {
 		t.Fatal(err)

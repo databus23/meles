@@ -92,7 +92,7 @@ func TestScanGate(t *testing.T) {
 	e.create(t, &v1alpha1.MalwareIgnore{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "test-file"},
 		Spec: v1alpha1.IgnoreSpec{Rules: []v1alpha1.IgnoreRule{{
-			Signature: "Eicar-Test-Signature", Reason: "test file", Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02"),
+			Signature: "Eicar-Test-Signature", Reason: "test file", Evidence: []string{"the EICAR test file of the test"}, Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02"),
 		}}},
 	})
 	e.podWhere(t, ns, "evil-enforce", "released by the rule", released)

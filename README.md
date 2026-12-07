@@ -310,9 +310,10 @@ files have signatures too: clamd's `Heuristics.Limits.Exceeded.*`, or
 10 lines of 500 characters): what was looked at and where, pinned to a
 commit, a tag or a hash. "Internal only" or "we will upgrade soon" is not
 evidence. A rule without `sha256` ignores whatever content matches it, also
-a file that later replaces the one that was reviewed, so meles warns about
-such a rule without evidence on stderr, in the status of its object and in
-the UI. From v0.6.0 on, a rule without `sha256` will need evidence.
+a file that later replaces the one that was reviewed, so it needs evidence:
+without, `--ignorefile` fails (exit code 2), a `MalwareIgnore` or
+`ClusterMalwareIgnore` lists the rule under `status.problems` and does not
+apply it, and the UI refuses it.
 
 Ignored entries stay in the report, marked with the rule and its reason;
 they only no longer count for the verdict and the exit code. The JSON and
@@ -701,8 +702,9 @@ exceptions for their own workloads, and the cluster-scoped
 Kubernetes RBAC. Changed rules apply to the reports right away, without a
 rescan; ignored entries stay in the report, marked with the rule
 (`<object>#<n>` or `<object>/<name>`), and the summary counts them as
-`ignored`. Invalid and expired rules are listed in the object's status,
-weak ones (no `sha256`, no `evidence`) under `warnings`. A report names the
+`ignored`. Invalid and expired rules (also those without `sha256` and
+without `evidence`) are listed in the object's status under `problems`,
+rules that have matched nothing for a week under `warnings`. A report names the
 rule and its object (`source`) but does not copy the evidence; the UI shows
 it from the rule:
 

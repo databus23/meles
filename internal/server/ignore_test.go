@@ -144,6 +144,10 @@ func TestIgnoreRules(t *testing.T) {
 	// link is dropped.
 	form.Set("scope", "cluster")
 	form.Del("exact")
+	form.Del("evidence")
+	if resp, out := post(form); resp.StatusCode != http.StatusBadRequest || !strings.Contains(out, `id="evidence-err">evidence is required for a rule without sha256`) {
+		t.Errorf("without the exact file and without evidence: %d", resp.StatusCode)
+	}
 	form.Set("evidence", strings.Repeat("x", 501))
 	if resp, out := post(form); resp.StatusCode != http.StatusBadRequest || !strings.Contains(out, "evidence line 1: at most 500 characters") {
 		t.Errorf("long evidence: %d", resp.StatusCode)
@@ -211,7 +215,7 @@ func TestRunIgnore(t *testing.T) {
 	}
 
 	mu.Lock()
-	rules, _ = ignore.New([]ignore.Rule{{Path: "/tmp/payload/**", Reason: "test payload", Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02")}}, "test", time.Now())
+	rules, _ = ignore.New([]ignore.Rule{{Path: "/tmp/payload/**", Reason: "test payload", Evidence: []string{"checked in the test"}, Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02")}}, "test", time.Now())
 	mu.Unlock()
 	r, out = run()
 	if r.Status != store.StatusClean || r.Findings != 0 {

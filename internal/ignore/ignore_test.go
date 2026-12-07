@@ -18,12 +18,12 @@ const (
 
 func TestFind(t *testing.T) {
 	rules, errs := New([]Rule{
-		{Name: "php-quine", Path: php, Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "PHP test file", Expires: "2027-06-30"},
-		{Name: "xmrig-in-monitoring", Signature: "*.Coinminer.*", Image: "ghcr.io/acme/*", Reason: "miner detector test data", Expires: "2027-01-31"},
+		{Name: "php-quine", Path: php, Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "PHP test file", Evidence: []string{"checked in the test"}, Expires: "2027-06-30"},
+		{Name: "xmrig-in-monitoring", Signature: "*.Coinminer.*", Image: "ghcr.io/acme/*", Reason: "miner detector test data", Evidence: []string{"checked in the test"}, Expires: "2027-01-31"},
 		{Name: "exact-file", SHA256: "sha256:" + strings.ToUpper(hashA), Reason: "reviewed", Expires: "2027-01-31"},
-		{Name: "tools-dir", Path: "/opt/tools/**", Image: "nextcloud", Reason: "vendored tools", Expires: "2027-01-31"},
-		{Name: "pinned-image", Path: "/x", Image: digest, Reason: "one release", Expires: "2027-01-31"},
-		{Name: "old", Path: "/old", Reason: "was fine", Expires: "2026-10-01"},
+		{Name: "tools-dir", Path: "/opt/tools/**", Image: "nextcloud", Reason: "vendored tools", Evidence: []string{"checked in the test"}, Expires: "2027-01-31"},
+		{Name: "pinned-image", Path: "/x", Image: digest, Reason: "one release", Evidence: []string{"checked in the test"}, Expires: "2027-01-31"},
+		{Name: "old", Path: "/old", Reason: "was fine", Evidence: []string{"checked in the test"}, Expires: "2026-10-01"},
 	}, "test", now)
 	if len(errs) > 0 {
 		t.Fatal(errs)
@@ -67,10 +67,10 @@ func TestInvalidRules(t *testing.T) {
 	tests := map[string]Rule{
 		"reason":     {Path: "/a", Expires: "2027-01-01"},
 		"at least":   {Image: "nextcloud", Reason: "r", Expires: "2027-01-01"},
-		"use a date": {Path: "/a", Reason: "r", Expires: "next year"},
-		"year ahead": {Path: "/a", Reason: "r", Expires: "2028-01-01"},
+		"use a date": {Path: "/a", Reason: "r", Evidence: []string{"checked in the test"}, Expires: "next year"},
+		"year ahead": {Path: "/a", Reason: "r", Evidence: []string{"checked in the test"}, Expires: "2028-01-01"},
 		"64 hex":     {SHA256: "abc", Reason: "r", Expires: "2027-01-01"},
-		"absolute":   {Path: "usr/bin/x", Reason: "r", Expires: "2027-01-01"},
+		"absolute":   {Path: "usr/bin/x", Reason: "r", Evidence: []string{"checked in the test"}, Expires: "2027-01-01"},
 		"is empty":   {Path: "/a", Reason: "r", Evidence: []string{"checked", "  "}, Expires: "2027-01-01"},
 		"at most 10": {Path: "/a", Reason: "r", Evidence: make([]string, 11), Expires: "2027-01-01"},
 		"characters": {Path: "/a", Reason: "r", Evidence: []string{strings.Repeat("x", MaxEvidenceLine+1)}, Expires: "2027-01-01"},
@@ -91,6 +91,8 @@ func TestLoad(t *testing.T) {
     path: /usr/src/php.tar.xz
     signature: Heuristics.Limits.Exceeded.MaxRecursion
     reason: ext/phar/tests/bug81726.gz unpacks to itself
+    evidence:
+      - the test file of PHP bug 81726 in php-src
     expires: "2027-06-30"
 `), 0o600)
 	rules, err := Load(good, now)
@@ -117,22 +119,19 @@ func TestMatchCarriesSourceAndEvidence(t *testing.T) {
 	}
 }
 
-func TestWarnings(t *testing.T) {
+// A rule without sha256 ignores any content that matches it: it needs
+// evidence. With sha256 the file itself is pinned.
+func TestEvidenceRequired(t *testing.T) {
 	rules, errs := New([]Rule{
 		{Name: "broad", Path: php, Reason: "r", Expires: "2027-01-01"},
 		{Name: "broad-with-evidence", Path: php, Reason: "r", Evidence: []string{"checked"}, Expires: "2027-01-01"},
 		{Name: "pinned", SHA256: hashA, Reason: "r", Expires: "2027-01-01"},
 	}, "test", now)
-	if len(errs) > 0 {
-		t.Fatal(errs)
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "rule broad: evidence is required for a rule without sha256") {
+		t.Errorf("errors %v, want one for rule broad", errs)
 	}
-	w := rules.Warnings()
-	if len(w) != 1 || !strings.Contains(w[0], "rule broad ") || !strings.Contains(w[0], "v0.6.0") {
-		t.Errorf("Warnings = %q, want one for rule broad", w)
-	}
-	var none *Rules
-	if none.Warnings() != nil {
-		t.Error("nil rules have warnings")
+	if rules.Len() != 2 {
+		t.Errorf("%d valid rules, want 2", rules.Len())
 	}
 }
 
@@ -152,7 +151,7 @@ func TestREADMEExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules, err := Load(path, time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC))
-	if err != nil || rules.Len() != 2 || len(rules.Warnings()) != 0 {
-		t.Fatalf("README example: %v rules, err %v, warnings %q", rules.Len(), err, rules.Warnings())
+	if err != nil || rules.Len() != 2 {
+		t.Fatalf("README example: %v rules, err %v", rules.Len(), err)
 	}
 }

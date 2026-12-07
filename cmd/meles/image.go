@@ -67,7 +67,7 @@ gzip or zstd compressed; a compressed tar is unpacked into one temporary file
 			}
 			var rules *ignore.Rules
 			if ignoreF != "" {
-				if rules, err = loadIgnoreFile(ignoreF, slog.Default()); err != nil {
+				if rules, err = loadIgnoreFile(ignoreF); err != nil {
 					return err
 				}
 			}

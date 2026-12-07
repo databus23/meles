@@ -191,7 +191,7 @@ func TestAdapter(t *testing.T) {
 // Files that were not scanned count like a finding by default; an ignore
 // rule takes them out.
 func TestAdapterSkippedAndIgnored(t *testing.T) {
-	rules, errs := ignore.New([]ignore.Rule{{Path: "/etc/hello.txt", Reason: "test", Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02")}}, "test", time.Now())
+	rules, errs := ignore.New([]ignore.Rule{{Path: "/etc/hello.txt", Reason: "test", Evidence: []string{"checked in the test"}, Expires: time.Now().AddDate(0, 1, 0).Format("2006-01-02")}}, "test", time.Now())
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}

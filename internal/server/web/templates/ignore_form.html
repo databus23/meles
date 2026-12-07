@@ -61,7 +61,7 @@
       <label for="evidence">Evidence</label>
       <textarea id="evidence" name="evidence" rows="3"{{if $e.Evidence}} aria-invalid="true" aria-describedby="evidence-err"{{end}}>{{$in.Evidence}}</textarea>
       {{with $e.Evidence}}<p class="err" id="evidence-err">{{.}}</p>{{end}}
-      <p class="hint">One fact per line that somebody else can check: what you looked at and where, e.g. “sha256 matches the upstream release v1.2.3” or a link to a false positive report. “Internal only” is not evidence. A rule that is not restricted to this exact file should have some; from v0.6.0 on it needs it.</p>
+      <p class="hint">One fact per line that somebody else can check: what you looked at and where, e.g. “sha256 matches the upstream release v1.2.3” or a link to a false positive report. “Internal only” is not evidence. Required unless the rule is restricted to this exact file.</p>
     </div>
     <div class="field">
       <label for="expires">Expires</label>

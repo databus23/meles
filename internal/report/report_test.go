@@ -62,7 +62,7 @@ func TestTableIgnored(t *testing.T) {
 	now := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	rules, errs := ignore.New([]ignore.Rule{
 		{Name: "php-quine", Path: "/usr/src/php.tar.xz", Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "bug81726.gz unpacks to itself", Evidence: []string{"upstream php-src test file", "same sha256 in php:8.4 and 8.5"}, Expires: "2027-06-30"},
-		{Name: "old-tool", Path: "/opt/tool", Reason: "was reviewed", Expires: "2026-09-30"},
+		{Name: "old-tool", Path: "/opt/tool", Reason: "was reviewed", Evidence: []string{"checked in the test"}, Expires: "2026-09-30"},
 	}, "test", now)
 	if len(errs) > 0 {
 		t.Fatal(errs)

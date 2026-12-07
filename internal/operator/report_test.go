@@ -14,8 +14,8 @@ import (
 func TestWithIgnore(t *testing.T) {
 	now := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
 	rules, errs := ignore.New([]ignore.Rule{
-		{Path: "/usr/src/php.tar.xz", Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "PHP test quine", Expires: "2027-06-30"},
-		{Signature: "Unix.Tool.*", Image: "docker.io/acme/*", Reason: "our tool", Expires: "2027-01-31"},
+		{Path: "/usr/src/php.tar.xz", Signature: "Heuristics.Limits.Exceeded.MaxRecursion", Reason: "PHP test quine", Evidence: []string{"checked in the test"}, Expires: "2027-06-30"},
+		{Signature: "Unix.Tool.*", Image: "docker.io/acme/*", Reason: "our tool", Evidence: []string{"checked in the test"}, Expires: "2027-01-31"},
 	}, "test", now)
 	if len(errs) > 0 {
 		t.Fatal(errs)
