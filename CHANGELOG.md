@@ -3,13 +3,16 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
-## Unreleased
+## v0.6.0
 
-clamd runs on arm64, and every pod of the chart meets the `restricted` Pod
-Security level.
+clamd runs on arm64, every pod of the chart meets the `restricted` Pod
+Security level, the rules hash in `VERSION` names the rules clamd has
+loaded, and ignore rules without `sha256` need evidence.
 
 ### Upgrade
 
+- Apply `charts/meles/crds/` before `helm upgrade` (Helm does not update
+  CRDs); only descriptions changed.
 - `meles-clamd` is now built from the Alpine Linux packages for amd64 and
   arm64 (ClamAV 1.4.7 as before) and runs as user 65532. If you run clamd
   on arm64 with `clamd.image.repository=clamav/clamav-debian`, remove that
