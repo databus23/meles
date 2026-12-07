@@ -40,6 +40,10 @@ loaded, and ignore rules without `sha256` need evidence.
   `status.problems` and no longer applied: what it ignored counts again,
   and with the scan gate on, pods with those findings are held. An ignore
   file with such a rule fails with exit code 2.
+- This includes `harborAdapter.ignoreRules`: the chart passes them to the
+  Harbor adapter as an ignore file, and with such a rule the new adapter
+  does not start (`CrashLoopBackOff`; the old pod keeps serving until the
+  new one is ready). Check these rules too before upgrading.
 
 ### Changed
 
