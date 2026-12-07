@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/movray/meles/internal/rulescanary"
 )
 
 func TestHandler(t *testing.T) {
@@ -125,5 +127,61 @@ func TestHandlerMissingDirs(t *testing.T) {
 				t.Errorf("code = %d, want %d", rec.Code, tt.wantCode)
 			}
 		})
+	}
+}
+
+func TestHandlerCanary(t *testing.T) {
+	base := t.TempDir()
+	rules := filepath.Join(base, "rules")
+	if err := os.MkdirAll(filepath.Join(rules, "..data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := Handler(filepath.Join(base, "db"), rules, nil)
+	get := func(header map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "http://mirror/rules/"+rulescanary.FileName, nil)
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	// No rules, no canary.
+	if rec := get(nil); rec.Code != 404 {
+		t.Fatalf("without rules: code %d", rec.Code)
+	}
+	// A rule behind a "..data" link, as in a ConfigMap volume.
+	if err := os.WriteFile(filepath.Join(rules, "..data", "a.yar"), []byte("rule a {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..data", "a.yar"), filepath.Join(rules, "a.yar")); err != nil {
+		t.Fatal(err)
+	}
+	hash, modTime, err := rulescanary.Hash(rules)
+	if err != nil || hash == "" {
+		t.Fatalf("Hash = %q, %v", hash, err)
+	}
+	// The newest of the rule files and the directory.
+	if fi, err := os.Stat(rules); err == nil && fi.ModTime().After(modTime) {
+		modTime = fi.ModTime()
+	}
+	rec := get(nil)
+	if rec.Code != 200 || rec.Body.String() != string(rulescanary.Rule(hash)) {
+		t.Fatalf("canary: code %d, body %q", rec.Code, rec.Body.String())
+	}
+	if lm := rec.Header().Get("Last-Modified"); lm != modTime.UTC().Format(http.TimeFormat) {
+		t.Errorf("Last-Modified = %q, want the time of the newest rule or of the directory", lm)
+	}
+	// freshclam fetches it again only when the rules changed.
+	since := map[string]string{"If-Modified-Since": modTime.Add(time.Second).UTC().Format(http.TimeFormat)}
+	if rec := get(since); rec.Code != 304 {
+		t.Errorf("unchanged rules: code %d, want 304", rec.Code)
+	}
+	later := modTime.Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(rules, "..data", "a.yar"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(since); rec.Code != 200 {
+		t.Errorf("changed rules: code %d, want 200", rec.Code)
 	}
 }

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/movray/meles/internal/rulescanary"
 )
 
 // The reload tests need a clamd of their own whose database directory the
@@ -170,6 +172,34 @@ func loadDirect(t *testing.T, upstream, probe string) {
 	}
 }
 
+// filesHash returns the hash of the rule files in dir.
+func filesHash(t *testing.T, dir string) string {
+	t.Helper()
+	h, _, err := rulescanary.Hash(dir)
+	if err != nil || h == "" {
+		t.Fatalf("rules hash: %q, %v", h, err)
+	}
+	return h
+}
+
+// writeCanary writes the canary for the rule files in dir, as the last
+// file freshclam fetches, and removes it when the test ends: the other
+// tests share the directory and run without a canary.
+func writeCanary(t *testing.T, dir string) string {
+	t.Helper()
+	h := filesHash(t, dir)
+	path := filepath.Join(dir, rulescanary.FileName)
+	tmp := filepath.Join(dir, ".canary.tmp")
+	if err := os.WriteFile(tmp, rulescanary.Rule(h), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(path) })
+	return h
+}
+
 // waitScan waits until a scan through the proxy finds content.
 func waitScan(t *testing.T, e *env, content string) {
 	t.Helper()
@@ -217,10 +247,7 @@ func TestReloadMissedRules(t *testing.T) {
 	writeDB(t, dir, yaraRule("MELES-RULES-A"), "")
 	loadDirect(t, upstream, "MELES-RULES-A")
 	writeDB(t, dir, yaraRule("MELES-RULES-A")+yaraRule("MELES-RULES-B"), "")
-	want, err := rulesHash(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := filesHash(t, dir)
 
 	e := startProxy(t, upstream, func(p *Proxy) { p.RulesDir, p.ReloadOnStart = dir, true })
 	waitScan(t, e, "MELES-RULES-B")
@@ -242,10 +269,7 @@ func TestNoReloadMissesChanges(t *testing.T) {
 	writeDB(t, dir, yaraRule("MELES-NORELOAD-A"), "")
 	loadDirect(t, upstream, "MELES-NORELOAD-A")
 	writeDB(t, dir, yaraRule("MELES-NORELOAD-A")+yaraRule("MELES-NORELOAD-B"), "")
-	want, err := rulesHash(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := filesHash(t, dir)
 
 	e := startProxy(t, upstream, func(p *Proxy) { p.RulesDir = dir })
 	time.Sleep(2 * time.Second)
@@ -255,5 +279,48 @@ func TestNoReloadMissesChanges(t *testing.T) {
 	}
 	if sig := e.scan(t, "MELES-NORELOAD-B"); sig != "" || !strings.Contains(v.Signatures, "+rules."+want) {
 		t.Errorf("VERSION %q, MELES-NORELOAD-B: %q; want the new rules in VERSION and the old ones loaded", v.Raw, sig)
+	}
+}
+
+// TestCanaryDuringReload: with the canary from the mirror, VERSION names
+// the rules clamd has loaded. New rules on disk that clamd has not loaded
+// yet, as during a reload after an update, keep the old hash until clamd
+// scans with the new ones. Also checks that clamd loads the generated rule.
+func TestCanaryDuringReload(t *testing.T) {
+	old := canaryTTL
+	canaryTTL = 0
+	t.Cleanup(func() { canaryTTL = old })
+	upstream, dir := reloadEnv(t)
+	writeDaily(t, dir, 40, "MELES-CANARY-D40")
+	writeDB(t, dir, yaraRule("MELES-CANARY-A"), "")
+	hashA := writeCanary(t, dir)
+	loadDirect(t, upstream, "MELES-CANARY-A")
+
+	e := startProxy(t, upstream, func(p *Proxy) { p.RulesDir = dir })
+	version := func() string {
+		t.Helper()
+		v, err := e.client(t, "secret-1").Version(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Signatures
+	}
+	if v := version(); v != "40+rules."+hashA {
+		t.Fatalf("VERSION %q, want 40+rules.%s", v, hashA)
+	}
+
+	// New rules and canary on disk, clamd not told.
+	writeDB(t, dir, yaraRule("MELES-CANARY-A")+yaraRule("MELES-CANARY-B"), "")
+	hashB := writeCanary(t, dir)
+	if v := version(); v != "40+rules."+hashA {
+		t.Errorf("before the reload: VERSION %q, want the loaded rules.%s, not the files' %s", v, hashA, hashB)
+	}
+	loadDirect(t, upstream, "MELES-CANARY-B")
+	if v := version(); v != "40+rules."+hashB {
+		t.Errorf("after the reload: VERSION %q, want rules.%s", v, hashB)
+	}
+	// The canary is not a finding for anything but its marker.
+	if sig := e.scan(t, "MELES-CANARY-B"); sig != "YARA.MELES_CANARY_B.UNOFFICIAL" {
+		t.Errorf("scan MELES-CANARY-B: %q", sig)
 	}
 }

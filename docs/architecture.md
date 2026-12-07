@@ -213,8 +213,8 @@ signatures is compared), and `yr check` must pass.
   freshclam in every clamd pod (`DatabaseCustomURL`) → clamd reloads. Own
   rules come from further ConfigMaps (`yara.extra`). A change reaches clamd
   without a restart, with freshclam's next check.
-- **Version measured by the clamd-proxy.** The proxy hashes the `.yar` and
-  `.yara` files in clamd's database directory and appends the hash to the
+- **Version measured by the clamd-proxy.** The proxy appends a hash of the
+  `.yar` and `.yara` files in clamd's database directory to the
   signature version in the `VERSION` reply
   (`ClamAV 1.4.6/28164+rules.<hash>/…`). The chart adds `+config.<hash>` if
   `clamd.detectPUA` or `clamd.extraConfig` are set: these options change the
@@ -222,15 +222,35 @@ signatures is compared), and `yr check` must pass.
   and the rescans like new rules. Limits stay out, because what they stop is
   reported as skipped, and with the default options the suffix is left out, so
   an upgrade does not rescan everything. Rescans and layer caches follow
-  without a mechanism of their own. The hash describes the files, not what
-  clamd has loaded: while clamd reloads after a change (seconds to about a
-  minute with the full database), `VERSION` already names the new rules.
-  clamd reports neither the rules it loaded nor the end of a reload; closing
-  this window needs a check scan against a marker rule. clamd starting with
-  old rules is covered by the reload after its start (see above). If the rules cannot be read the
+  without a mechanism of their own. clamd starting with old rules is
+  covered by the reload after its start (see above). If the rules cannot be read the
   proxy sends no reply rather than a version without them. Rejected: the
   hash as a value of the chart (it would exist before the rules reach
   clamd). Without the proxy new rules do not trigger rescans.
+- **Rules canary: the hash of the loaded rules.** The files run ahead of
+  clamd: while clamd reloads after a change (seconds to about a minute with
+  the full database), they already hold the new rules, and a result filed
+  under their hash would never be rescanned with them. clamd reports
+  neither the rules it loaded nor the end of a reload. So `meles mirror`
+  serves, next to the rules, a generated `meles-canary.yar` with one rule
+  whose name carries the hash of the other rule files
+  (`internal/rulescanary`), and freshclam fetches it as its last
+  `DatabaseCustomURL`. The proxy scans a marker only that rule matches and
+  takes the hash from the name clamd reports
+  (`YARA.MELES_Canary_<hash>.UNOFFICIAL`): `VERSION` names the rules clamd
+  scans with, also during a reload (cached for 2 seconds; a reload that
+  ends within them only causes a rescan). The hash is computed as before,
+  so with clamd and its files in step the version does not change. The
+  rule matches a hex string; neither the meles binary nor the rule file
+  contain its bytes, so scans of them find nothing. Canary on disk but
+  none loaded (a reload pending after a start without one): no reply. A
+  canary that names other rules than those on disk and is newer than them
+  (a rule file failed to download): the hash of the files, with a warning;
+  older than them is the usual state while freshclam fetches. No canary in
+  the directory (rules from elsewhere): the hash of the files, as before,
+  with a warning. Rejected: a marker per hash (the proxy would have to know
+  the hash it checks for, and remember the last confirmed one across its
+  restarts).
 - **Attribution.** The Detection Rule License 1.1 (signature-base, SEKOIA)
   requires the rule author in every message about a match. `go generate`
   builds an index (rule → author, license, source URL) from the rules'

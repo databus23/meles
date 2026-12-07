@@ -607,7 +607,10 @@ check them first: `clamscan -d team.yar /dev/null` must report as many
 Changed rules reach clamd with freshclam's next check
 (`clamd.freshclam.checksPerDay`, default hourly). The clamd-proxy appends a
 hash of the loaded rules to the signature version (`28164+rules.3f2a…`), so
-the operator and the layer caches rescan as after a signature update.
+the operator and the layer caches rescan as after a signature update. The
+hash comes from a generated canary rule (`meles-canary.yar`, served by the
+mirror) that clamd reports when the proxy scans its marker, so it changes
+only once clamd scans with the new rules.
 Without `clamd.auth` (no proxy) new rules do not trigger rescans.
 
 With the CLI against your own clamd, put `meles.yar` and `meles-own.yar` into

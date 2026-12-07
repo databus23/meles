@@ -25,13 +25,22 @@ import (
 	"time"
 
 	"github.com/movray/meles/internal/engine/clamd"
+	"github.com/movray/meles/internal/rulescanary"
 )
 
 // fakeClamd records the commands it receives and answers VERSION and
-// INSTREAM like clamd; streams containing "EVIL" are infected.
+// INSTREAM like clamd; streams containing "EVIL" are infected. With canary
+// set it has the rules canary of that hash loaded.
 type fakeClamd struct {
-	mu   sync.Mutex
-	cmds []string
+	mu     sync.Mutex
+	cmds   []string
+	canary string
+}
+
+func (f *fakeClamd) setCanary(hash string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.canary = hash
 }
 
 func (f *fakeClamd) commands() []string {
@@ -81,7 +90,12 @@ func (f *fakeClamd) serve(conn net.Conn) {
 					return
 				}
 			}
-			if bytes.Contains(data.Bytes(), []byte("EVIL")) {
+			f.mu.Lock()
+			canary := f.canary
+			f.mu.Unlock()
+			if canary != "" && bytes.Equal(data.Bytes(), rulescanary.Payload()) {
+				fmt.Fprintf(conn, "%d: stream: %s FOUND\x00", id, rulescanary.Signature(canary))
+			} else if bytes.Contains(data.Bytes(), []byte("EVIL")) {
 				fmt.Fprintf(conn, "%d: stream: Fake.Evil FOUND\x00", id)
 			} else {
 				fmt.Fprintf(conn, "%d: stream: OK\x00", id)
@@ -393,6 +407,81 @@ func TestProxyVersionWithRules(t *testing.T) {
 	defer sess.Close()
 	if sig, err := sess.Scan(context.Background(), strings.NewReader("EVIL")); err != nil || sig != "Fake.Evil" {
 		t.Errorf("scan = %q, %v", sig, err)
+	}
+}
+
+// With a canary in the rules directory, VERSION names the rules clamd has
+// loaded, not the files: during a reload, the old ones.
+func TestProxyVersionFromCanary(t *testing.T) {
+	old := canaryTTL
+	canaryTTL = 0
+	t.Cleanup(func() { canaryTTL = old })
+	rules := t.TempDir()
+	e := setup(t, func(p *Proxy) { p.RulesDir = rules })
+	version := func() (string, error) {
+		t.Helper()
+		v, err := e.client(t, "secret-1").Version(context.Background())
+		return v.Signatures, err
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(rules, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("meles.yar", "rule a { condition: true }")
+	oldHash, _, _ := rulescanary.Hash(rules)
+	write(rulescanary.FileName, string(rulescanary.Rule(oldHash)))
+
+	// Canary on disk, none loaded (clamd started without): no version.
+	if v, err := version(); err == nil {
+		t.Errorf("canary not loaded: version %q, want an error", v)
+	}
+	e.clamd.setCanary(oldHash)
+	if v, err := version(); err != nil || v != "28159+rules."+oldHash {
+		t.Errorf("in step: %q, %v; want rules.%s", v, err, oldHash)
+	}
+	// New rules on disk, clamd still reloading: the loaded ones.
+	write("meles.yar", "rule b { condition: true }")
+	newHash, _, _ := rulescanary.Hash(rules)
+	write(rulescanary.FileName, string(rulescanary.Rule(newHash)))
+	if v, err := version(); err != nil || v != "28159+rules."+oldHash {
+		t.Errorf("during the reload: %q, %v; want the loaded rules.%s, not the files' %s", v, err, oldHash, newHash)
+	}
+	e.clamd.setCanary(newHash)
+	if v, err := version(); err != nil || v != "28159+rules."+newHash {
+		t.Errorf("after the reload: %q, %v; want rules.%s", v, err, newHash)
+	}
+	// freshclam has written new rules but not yet the canary, which comes
+	// last: clamd's loaded canary.
+	setTime := func(name string, at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(rules, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	write("meles.yar", "rule d { condition: true }")
+	dHash, _, _ := rulescanary.Hash(rules)
+	setTime(rulescanary.FileName, now.Add(-time.Minute))
+	if v, err := version(); err != nil || v != "28159+rules."+newHash {
+		t.Errorf("canary not fetched yet: %q, %v; want the loaded rules.%s", v, err, newHash)
+	}
+	// A canary fetched after the rules that names others (a rule file
+	// failed to download): the files.
+	setTime("meles.yar", now.Add(-2*time.Minute))
+	if v, err := version(); err != nil || v != "28159+rules."+dHash {
+		t.Errorf("canary does not match the files: %q, %v; want the files' rules.%s", v, err, dHash)
+	}
+	// Without a canary on disk (rules from elsewhere): the files, as before.
+	if err := os.Remove(filepath.Join(rules, rulescanary.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	e.clamd.setCanary("")
+	write("meles.yar", "rule c { condition: true }")
+	files, _, _ := rulescanary.Hash(rules)
+	if v, err := version(); err != nil || v != "28159+rules."+files {
+		t.Errorf("without canary: %q, %v; want the files' rules.%s", v, err, files)
 	}
 }
 

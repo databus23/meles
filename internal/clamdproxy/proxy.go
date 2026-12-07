@@ -4,11 +4,15 @@
 // (PING, VERSION, IDSESSION, INSTREAM, END). Everything else, in particular
 // SHUTDOWN and SCAN <path>, closes the connection.
 //
-// With RulesDir set, the proxy appends a hash of the YARA rules in clamd's
-// database directory to the VERSION reply ("ClamAV 1.4.6/28164+rules.<hash>/
-// <date>"). Clients use the signature version as cache and rescan key, so
-// changed rules count like a signature update. ConfigHash goes into the same
-// place as "+config.<hash>".
+// With RulesDir set, the proxy appends a hash of the YARA rules to the
+// VERSION reply ("ClamAV 1.4.6/28164+rules.<hash>/<date>"). Clients use the
+// signature version as cache and rescan key, so changed rules count like a
+// signature update. ConfigHash goes into the same place as "+config.<hash>".
+// The hash is that of the rules clamd has loaded, read from the canary rule
+// the meles mirror adds (package rulescanary): while clamd reloads, VERSION
+// still names the rules it scans with. Without a canary in RulesDir (rules
+// from elsewhere) the proxy falls back to the hash of the files, which runs
+// ahead of clamd during a reload.
 //
 // With ReloadOnStart, the proxy makes clamd reload its database once each
 // time clamd becomes reachable. clamd takes the baseline for SelfCheck only
@@ -29,7 +33,6 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -37,13 +40,12 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/movray/meles/internal/engine/clamd"
+	"github.com/movray/meles/internal/rulescanary"
 )
 
 const (
@@ -94,7 +96,18 @@ type Proxy struct {
 
 	cert   reloader[tls.Certificate]
 	tokens reloader[[][32]byte]
+
+	// The last canary hash read from clamd and when, see loadedRules.
+	canaryMu   sync.Mutex
+	canaryHash string
+	canaryAt   time.Time
+	noCanary   sync.Once
 }
+
+// canaryTTL is how long a canary hash read from clamd is reused. A reload
+// that ends within it is reported up to canaryTTL late, which only causes
+// a rescan, never a result filed under rules it was not scanned with.
+var canaryTTL = 2 * time.Second
 
 // Serve accepts connections on ln until ctx is done.
 func (p *Proxy) Serve(ctx context.Context, ln net.Listener) error {
@@ -198,7 +211,7 @@ func (p *Proxy) handle(ctx context.Context, conn *tls.Conn) {
 	// VERSION outside a session is a connection of its own: clamd answers
 	// and closes it.
 	if first.text == "VERSION" && (p.RulesDir != "" || p.ConfigHash != "") {
-		if err := p.version(first, up, conn); err != nil {
+		if err := p.version(ctx, first, up, conn); err != nil {
 			log.Error("VERSION", "err", err)
 		}
 		return
@@ -293,13 +306,10 @@ func (p *Proxy) command(ctx context.Context, cmd string) (string, error) {
 // version forwards VERSION and appends the hashes of the rules and of the
 // configuration to the signature version in clamd's reply. Without readable
 // rules the client gets no reply, rather than a version that hides the rules.
-func (p *Proxy) version(cmd command, up net.Conn, client io.Writer) error {
-	var rules string
-	if p.RulesDir != "" {
-		var err error
-		if rules, err = rulesHash(p.RulesDir); err != nil {
-			return err
-		}
+func (p *Proxy) version(ctx context.Context, cmd command, up net.Conn, client io.Writer) error {
+	rules, err := p.rulesVersion(ctx)
+	if err != nil {
+		return err
 	}
 	up.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := up.Write(cmd.raw); err != nil {
@@ -340,31 +350,103 @@ func ValidConfigHash(s string) bool {
 	return s == "" || strings.Trim(s, "0123456789abcdef") == ""
 }
 
-// rulesHash hashes the names and contents of the .yar and .yara files in
-// dir; "" if there are none.
-func rulesHash(dir string) (string, error) {
-	var files []string
-	for _, pat := range []string{"*.yar", "*.yara"} {
-		m, err := filepath.Glob(filepath.Join(dir, pat))
-		if err != nil {
-			return "", err
-		}
-		files = append(files, m...)
-	}
-	if len(files) == 0 {
+// rulesVersion returns the hash of the YARA rules clamd scans with: from the
+// canary clamd has loaded, or, without a canary in RulesDir, of the rule
+// files. "" without rules.
+func (p *Proxy) rulesVersion(ctx context.Context) (string, error) {
+	if p.RulesDir == "" {
 		return "", nil
 	}
-	slices.Sort(files)
-	h := sha256.New()
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			return "", fmt.Errorf("rules hash: %w", err)
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", filepath.Base(f), len(b))
-		h.Write(b)
+	files, filesTime, err := rulescanary.Hash(p.RulesDir)
+	if err != nil || files == "" {
+		return files, err
 	}
-	return hex.EncodeToString(h.Sum(nil))[:12], nil
+	onDisk, canaryTime, err := rulescanary.FileHash(p.RulesDir)
+	if err != nil {
+		return "", fmt.Errorf("rules canary: %w", err)
+	}
+	if onDisk == "" {
+		p.noCanary.Do(func() {
+			p.Logger.Warn("no rules canary in the database directory: VERSION names the rule files, which clamd may not have loaded yet",
+				"dir", p.RulesDir, "canary", rulescanary.FileName)
+		})
+		return files, nil
+	}
+	if onDisk != files && !canaryTime.Before(filesTime) {
+		// freshclam fetched the canary after the rules but it names other
+		// rules: a rule file failed to download, and a canary clamd loads
+		// would name rules it does not have. The files are the better guess
+		// until the next update. A canary older than the rules is the usual
+		// state while freshclam is still fetching (the canary comes last).
+		p.Logger.Warn("the rules canary does not match the rule files, using the files' hash",
+			"canary", onDisk, "files", files)
+		return files, nil
+	}
+	loaded, err := p.loadedRules(ctx)
+	if err != nil {
+		return "", err
+	}
+	if loaded == "" {
+		// The canary is on disk, but clamd has not loaded one: it was
+		// started without, and a reload is pending. No version rather than
+		// a wrong one.
+		return "", fmt.Errorf("clamd has not loaded the rules canary %s yet", rulescanary.FileName)
+	}
+	if loaded != files {
+		p.Logger.Debug("clamd still scans with older rules, a reload is pending", "loaded", loaded, "files", files)
+	}
+	return loaded, nil
+}
+
+// loadedRules scans the canary payload with clamd and returns the hash in
+// the name of the canary rule it finds, "" if it finds none. A hash read
+// within canaryTTL is reused.
+func (p *Proxy) loadedRules(ctx context.Context) (string, error) {
+	p.canaryMu.Lock()
+	defer p.canaryMu.Unlock()
+	if p.canaryHash != "" && time.Since(p.canaryAt) < canaryTTL {
+		return p.canaryHash, nil
+	}
+	reply, err := p.instream(ctx, rulescanary.Payload())
+	if err != nil {
+		return "", fmt.Errorf("rules canary: %w", err)
+	}
+	hash, found, err := rulescanary.ParseReply(reply)
+	if err != nil || !found {
+		return "", err
+	}
+	p.canaryHash, p.canaryAt = hash, time.Now()
+	return hash, nil
+}
+
+// instream scans data with clamd on a connection of its own and returns
+// the reply without the terminating NUL.
+func (p *Proxy) instream(ctx context.Context, data []byte) (string, error) {
+	network, address, err := p.upstream()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	conn.SetDeadline(deadline)
+	msg := []byte("zINSTREAM\x00")
+	msg = binary.BigEndian.AppendUint32(msg, uint32(len(data)))
+	msg = append(msg, data...)
+	msg = binary.BigEndian.AppendUint32(msg, 0)
+	if _, err := conn.Write(msg); err != nil {
+		return "", err
+	}
+	reply, err := bufio.NewReader(io.LimitReader(conn, 1024)).ReadString(0)
+	if err != nil {
+		return "", fmt.Errorf("INSTREAM: read reply: %w", err)
+	}
+	return strings.TrimSuffix(reply, "\x00"), nil
 }
 
 // authenticate reads "zAUTH <token>\0" and answers AUTH OK or AUTH FAILED.

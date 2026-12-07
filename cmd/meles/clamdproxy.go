@@ -28,7 +28,10 @@ Clients connect with --clamd tls://host:port and MELES_CLAMD_TOKEN.
 
 With --rules-dir, VERSION replies carry a hash of the YARA rules clamd loads
 (ClamAV 1.4.6/28164+rules.<hash>/...); --config-hash adds +config.<hash> the
-same way. Results are rescanned when one of them changes.
+same way. Results are rescanned when one of them changes. With the canary
+rule from meles mirror (meles-canary.yar) in that directory, the hash is
+read from the rules clamd has loaded, not from the files, which run ahead of
+clamd while it reloads.
 
 With --reload-on-start (default), the proxy makes clamd reload its database
 each time clamd becomes reachable: clamd misses a database that freshclam

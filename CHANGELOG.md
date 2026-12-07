@@ -46,6 +46,14 @@ Security level.
   arm64 runner before anything is published; CI tests the image built
   from `images/clamd` instead of the official ClamAV image.
 - The release workflow scans with Trivy 0.77.0 (was 0.76.1).
+- The rules hash in `VERSION` names the YARA rules clamd has loaded, no
+  longer the rule files on disk: the mirror serves a generated canary rule
+  `meles-canary.yar`, freshclam fetches it last, and the clamd-proxy reads
+  the hash from the canary clamd reports for a marker scan. While clamd
+  reloads after a rule change (up to about a minute), results are no
+  longer filed under rules they were not scanned with. The hash is
+  computed as before, so the upgrade does not rescan everything.
+  `meles-canary.yar` is reserved in `yara.extra`.
 - Thanks to @databus23 for the arm64 groundwork in #17.
 
 ## v0.5.2
