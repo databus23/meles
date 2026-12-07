@@ -45,6 +45,7 @@ Security level.
 - Releases run the selftest and the reload tests of the clamd image on an
   arm64 runner before anything is published; CI tests the image built
   from `images/clamd` instead of the official ClamAV image.
+- The release workflow scans with Trivy 0.77.0 (was 0.76.1).
 - Thanks to @databus23 for the arm64 groundwork in #17.
 
 ## v0.5.2
