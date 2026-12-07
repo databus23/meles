@@ -22,57 +22,52 @@ spec:
         # Only the data: a new chart version alone must not restart clamd.
         checksum/config: {{ (include (print $.Template.BasePath "/clamd-config.yaml") . | fromYaml).data | toYaml | sha256sum }}
     spec:
-      {{- if include "meles.clamdAuth" . }}
       {{- include "meles.imagePullSecrets" . | nindent 6 }}
-      {{- end }}
+      # Every container runs as 65532 and meets the "restricted" Pod Security
+      # Standard. The volumes belong to the group 65532.
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       {{- include "meles.scheduling" .Values.clamd | nindent 6 }}
-      {{- if .Values.mirror.enabled }}
-      # freshclam exits, and with it the clamd container, if the mirror has
-      # no databases yet (first install, mirror restarting).
+      # clamd does not start without a database: freshclam fetches the first
+      # one before. With the mirror, it waits until the mirror has the
+      # databases (first install, mirror restarting).
       initContainers:
-        - name: wait-for-mirror
-          image: "{{ .Values.clamd.waitForMirror.image.repository }}:{{ .Values.clamd.waitForMirror.image.tag }}"
-          imagePullPolicy: {{ .Values.clamd.waitForMirror.image.pullPolicy }}
+        - name: freshclam-init
+          {{- include "meles.clamdImage" . | nindent 10 }}
+          {{- if .Values.mirror.enabled }}
           command:
             - sh
             - -c
             - |
-              for f in main.cvd daily.cvd bytecode.cvd; do
-                until wget -q --spider "http://{{ $fullname }}-mirror/$f"; do
-                  echo "waiting for $f on the mirror"; sleep 10
-                done
+              until freshclam --config-file=/etc/clamav/freshclam-init.conf; do
+                echo "waiting for the databases on the mirror"; sleep 10
               done
+          {{- else }}
+          command: [freshclam, --config-file=/etc/clamav/freshclam-init.conf]
+          {{- end }}
           resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {memory: 32Mi}
+            {{- toYaml .Values.clamd.freshclam.resources | nindent 12 }}
           securityContext:
-            runAsNonRoot: true
-            runAsUser: 65532
-            allowPrivilegeEscalation: false
-            capabilities: {drop: [ALL]}
-            readOnlyRootFilesystem: true
-      {{- end }}
+            {{- include "meles.clamdSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/clamav/freshclam-init.conf, subPath: freshclam-init.conf}
+            - {name: db, mountPath: /var/lib/clamav}
+            - {name: tmp, mountPath: /tmp}
       containers:
         - name: clamd
-          {{- with .Values.clamd.image }}
-          image: "{{ .repository }}:{{ .tag | default $.Chart.AppVersion }}{{ with .digest }}@{{ . }}{{ end }}"
-          imagePullPolicy: {{ .pullPolicy }}
-          {{- end }}
-          env:
-            - {name: CLAMAV_NO_MILTERD, value: "true"}
+          {{- include "meles.clamdImage" . | nindent 10 }}
+          command: [clamd, --config-file=/etc/clamav/clamd.conf]
           {{- if not (include "meles.clamdAuth" .) }}
           ports:
             - {name: clamd, containerPort: 3310}
           {{- end }}
           # clamd accepts connections only once the database is loaded.
-          # clamdcheck.sh pings "localhost", which may resolve to ::1 while
-          # clamd listens on 127.0.0.1 only with auth.
-          {{- $check := `["clamdcheck.sh"]` }}
-          {{- if include "meles.clamdAuth" . }}
-          {{- $check = `["sh", "-c", "printf 'zPING\\0' | nc 127.0.0.1 3310 | grep -q PONG"]` }}
-          {{- end }}
+          # clamdscan pings it over the local socket from clamd.conf.
+          {{- $check := `["clamdscan", "--ping=1"]` }}
           startupProbe:
             exec: {command: {{ $check }}}
             periodSeconds: 10
@@ -88,13 +83,29 @@ spec:
             failureThreshold: 5
           resources:
             {{- toYaml .Values.clamd.resources | nindent 12 }}
-          # The image's entrypoint starts as root and drops to the clamav user.
           securityContext:
-            allowPrivilegeEscalation: false
+            {{- include "meles.clamdSecurityContext" . | nindent 12 }}
           volumeMounts:
             - {name: config, mountPath: /etc/clamav/clamd.conf, subPath: clamd.conf}
-            - {name: config, mountPath: /etc/clamav/freshclam.conf, subPath: freshclam.conf}
             - {name: db, mountPath: /var/lib/clamav}
+            - {name: run, mountPath: /run/clamav}
+            # Files clamd unpacks while it scans.
+            - {name: tmp, mountPath: /tmp}
+        # Checks the mirror for new databases and tells clamd to reload
+        # (NotifyClamd, over the local socket).
+        - name: freshclam
+          {{- include "meles.clamdImage" . | nindent 10 }}
+          command: [freshclam, --daemon, --config-file=/etc/clamav/freshclam.conf]
+          resources:
+            {{- toYaml .Values.clamd.freshclam.resources | nindent 12 }}
+          securityContext:
+            {{- include "meles.clamdSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - {name: config, mountPath: /etc/clamav/freshclam.conf, subPath: freshclam.conf}
+            - {name: config, mountPath: /etc/clamav/clamd.conf, subPath: clamd.conf}
+            - {name: db, mountPath: /var/lib/clamav}
+            - {name: run, mountPath: /run/clamav}
+            - {name: tmp, mountPath: /tmp}
         {{- if include "meles.clamdAuth" . }}
         - name: proxy
           image: {{ include "meles.image" . | quote }}
@@ -137,19 +148,23 @@ spec:
           configMap: {name: {{ $fullname }}-clamd}
         - name: db
           emptyDir: {}
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: tmp
+          emptyDir: {}
         {{- if include "meles.clamdAuth" . }}
         - name: tls
           secret:
             secretName: {{ include "meles.clamdTLSSecret" . }}
-            # Readable for the proxy (fsGroup is not set: clamd starts as root).
-            defaultMode: 0444
+            # Readable for the proxy through fsGroup.
+            defaultMode: 0440
             items:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
         - name: token
           secret:
             secretName: {{ include "meles.clamdTokenSecret" . }}
-            defaultMode: 0444
+            defaultMode: 0440
             items:
               - {key: token, path: token}
         {{- end }}

@@ -18,7 +18,7 @@ memory on a node):
 
 ```sh
 kubectl create namespace meles
-kubectl label namespace meles pod-security.kubernetes.io/enforce=baseline
+kubectl label namespace meles pod-security.kubernetes.io/enforce=restricted
 helm install meles oci://ghcr.io/movray/charts/meles --version 0.5.2 -n meles --set operator.enabled=true
 kubectl -n meles rollout status deploy/meles-clamd --timeout=15m
 kubectl get malwarereports -A                            # every image running in your cluster
@@ -189,8 +189,8 @@ You need:
 
 ```sh
 kubectl create namespace meles
-# The clamd image starts as root and drops privileges itself.
-kubectl label namespace meles pod-security.kubernetes.io/enforce=baseline
+# Every pod of the chart meets the "restricted" level.
+kubectl label namespace meles pod-security.kubernetes.io/enforce=restricted
 helm install meles oci://ghcr.io/movray/charts/meles --version 0.5.2 -n meles
 ```
 
@@ -329,8 +329,8 @@ start anyway. What it covers and what it does not:
 |---|---|
 | `meles selftest`: connection refused | clamd is still loading the signatures; wait (see [Start clamd](#start-clamd)), or point `MELES_CLAMD` at the right address |
 | clamd pod restarts with `OOMKilled` | clamd needs about 1.5 GiB, and almost twice that while it reloads the database; give the node more memory or raise `clamd.resources` |
-| clamd pod stays in `Init` | `wait-for-mirror`: the mirror has not downloaded the database yet; `kubectl -n meles logs deploy/meles-mirror -c cvdupdate` shows the download, including rate limits of Cisco Talos |
-| pods of the release are rejected by Pod Security | the namespace needs `pod-security.kubernetes.io/enforce=baseline` |
+| clamd pod stays in `Init` | `freshclam-init`: the mirror has not downloaded the database yet; `kubectl -n meles logs deploy/meles-mirror -c cvdupdate` shows the download, including rate limits of Cisco Talos |
+| pods of the release are rejected by Pod Security | every pod of the chart meets `restricted`; check images or security contexts you changed in the values, e.g. another `clamd.image` |
 | report `Incomplete`, reason `Heuristics.Limits.Exceeded.*` | clamd could not scan a file completely within its limits (`clamd.maxScanSize`, `maxScanTime`, `maxFiles`, `maxRecursion`). Raising the named limit may help; rescan with `kubectl annotate malwarereport <name> meles.io/rescan=1`. Some large binaries stay `Incomplete` even at the maximum (k3s's traefik on a test cluster). meles reports this rather than calling the image clean |
 | report `Error` for a private image | the operator needs the pull secret: [Operator](../README.md#operator). If the nodes pull it without one (EKS, GKE, AKS with their cloud's registry), put an account into `operator.registryAuthSecret` |
 | report `Error`, "has no registry reference" | the image was imported into the node (kind's own images, `kind load`, `ctr images import`) and cannot be pulled; push it to a registry to have it scanned |

@@ -42,7 +42,8 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
-  # The clamd image: the official ClamAV image (pinned by digest).
+  # The clamd image: the Alpine build image (pinned by digest). The ClamAV
+  # and Alpine packages themselves are the current ones at build time.
   - package-ecosystem: docker
     directory: /images/clamd
     schedule:

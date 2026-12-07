@@ -3,6 +3,50 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## Unreleased
+
+clamd runs on arm64, and every pod of the chart meets the `restricted` Pod
+Security level.
+
+### Upgrade
+
+- `meles-clamd` is now built from the Alpine Linux packages for amd64 and
+  arm64 (ClamAV 1.4.7 as before) and runs as user 65532. If you run clamd
+  on arm64 with `clamd.image.repository=clamav/clamav-debian`, remove that
+  override (and `clamd.image.tag`).
+- The clamd pod no longer runs the image's `/init`: an init container
+  `freshclam-init` fetches the first database, then `clamd` and
+  `freshclam` run as containers of their own. Another `clamd.image` must
+  have `clamd`, `freshclam`, `clamdscan` and `sh` and run them as a user
+  other than root; the official `clamav/clamav` images are not tested in
+  this setup.
+- `clamd.waitForMirror` is gone: `freshclam-init` waits for the mirror
+  itself, with the clamd image; busybox is no longer pulled.
+- `clamd.freshclam.resources` (default: request 64Mi, limit 1536Mi) is
+  new: freshclam loads each new database once to test it, which needed
+  about 700 MiB in a test. `clamd.resources` is for clamd alone now.
+- The namespace can use `pod-security.kubernetes.io/enforce=restricted`
+  instead of `baseline`.
+- `imagePullSecrets` now also apply to the clamd pod without
+  `clamd.auth`.
+
+### Changed
+
+- New `meles-clamd` image: ClamAV from the Alpine 3.24 packages on a
+  minimal root file system, linux/amd64 and linux/arm64, installed by apk
+  on the build machine without emulation. With its own `clamd.conf` and
+  `freshclam.conf`, it also runs on its own (see `images/clamd/README.md`).
+- The clamd pod: all containers as user 65532 with a read-only root
+  file system and no capabilities; probes with `clamdscan --ping` over
+  clamd's local socket.
+- Releases scan every platform of every image with Trivy (before: amd64
+  only) and fail if Trivy recognises no operating system in an image,
+  which would let it pass without checking any package.
+- Releases run the selftest and the reload tests of the clamd image on an
+  arm64 runner before anything is published; CI tests the image built
+  from `images/clamd` instead of the official ClamAV image.
+- Thanks to @databus23 for the arm64 groundwork in #17.
+
 ## v0.5.2
 
 clamd no longer keeps an old signature database after a restart.

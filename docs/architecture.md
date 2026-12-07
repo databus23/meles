@@ -136,11 +136,26 @@ Cisco Talos CDN ──▶ mirror (cvdupdate + meles mirror, once per site; YARA 
   themselves; a mirror that ran freshclam would hand out unsigned `.cld`
   files. The file server is meles, not nginx: a general web server would
   bring an image with its own vulnerabilities to follow. The clamd workers
-  run `meles-clamd` (`images/clamd`): the official `clamav/clamav:1.4_base`
-  image without signature database, with its Alpine packages upgraded at
-  build time, so that a fixed CVE in busybox or OpenSSL does not wait for
-  the next build of the official image. It is scanned and signed with each
-  release like the other images, and linux/amd64 only like its base.
+  run `meles-clamd` (`images/clamd`): ClamAV from the Alpine Linux
+  packages on a minimal Alpine root, without signature database, built for
+  amd64 and arm64 with each release, scanned and signed like the other
+  images. A fixed CVE in busybox or OpenSSL reaches it with the next build,
+  not with the next build of an upstream image. The packages of each
+  architecture are installed by apk on the build machine (`apk --root
+  --arch`, keys from `alpine-keys`), so arm64 needs no emulation; the
+  package scripts are skipped, the only one needed (busybox's applet links)
+  is done by hand. The official `clamav/clamav` image was amd64 only, and
+  its `/init` started as root.
+- **clamd pod.** Three containers from that image and the proxy, all as
+  user 65532 with a read-only root (Pod Security `restricted`): the init
+  container `freshclam-init` fetches the first database (clamd does not
+  start without one) and, with the mirror, waits until the mirror has it;
+  then `clamd` and `freshclam --daemon` run side by side and share the
+  database volume and clamd's local socket, over which freshclam's
+  `NotifyClamd` makes clamd reload. The probes use `clamdscan --ping` on
+  that socket. freshclam tests each new database by loading it once
+  (`TestDatabases`, about 700 MiB for a few seconds), so it has a memory
+  limit of its own.
 - **clamd workers.** clamd needs well over 1 GB of memory with the full
   database and almost twice that during a reload, so workers run long; no
   clamd per scan. The layer cache belongs to the clients, not the workers.
@@ -596,8 +611,8 @@ scan.
 | Harbor adapter | none | HTTP API with bearer token |
 
 - No component needs to run as root; the meles image is non-root on
-  `cgr.dev/chainguard/static`. The clamd image starts as root and drops
-  privileges, so its namespace needs the `baseline` Pod Security level.
+  `cgr.dev/chainguard/static`. Every pod of the chart, clamd included,
+  runs as non-root and meets the `restricted` Pod Security level.
 - clamd parses untrusted files from every image; that is its job, and the
   reason it runs in its own pod without permissions and behind the proxy.
 - Everyone who can open the UI sees the reports of all namespaces, and with

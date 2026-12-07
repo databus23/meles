@@ -76,18 +76,21 @@ jobs:
       - run: PATH="/tmp/tools:$PATH" make test-rules
       - run: hack/yara/check-yarax.sh /tmp/tools/yr charts/meles/rules/*.yar
 
-  # The YARA rules in the ClamAV image the chart deploys: every rule must
-  # load.
+  # The YARA rules in the ClamAV the chart deploys: every rule must load.
+  # clamscan is not part of the clamd image; it comes from the same Alpine
+  # release and repository, with the same libclamav.
   yara:
     runs-on: ubuntu-latest
-    env:
-      # Keep in line with clamd.image in charts/meles/values.yaml.
-      CLAMAV_IMAGE: docker.io/clamav/clamav:1.4@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: |
-          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint sh "$CLAMAV_IMAGE" \
-            -c 'hack/yara/check-clamav.sh charts/meles/rules/*.yar'
+          set -eu
+          alpine="$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \([^ ]*\) AS build$/\1/p' images/clamd/Dockerfile)"
+          [ -n "$alpine" ] || { echo "no build image in images/clamd/Dockerfile" >&2; exit 1; }
+          docker run --rm -v "$PWD:/src:ro" -w /src "$alpine" \
+            sh -c 'apk add --no-cache -q clamav-scanner && hack/yara/check-clamav.sh charts/meles/rules/*.yar'
 
   # The mirror image (images/mirror) builds, and cvdupdate and the update
   # loop import; Dependabot updates its requirements and base images. The
@@ -106,25 +109,28 @@ jobs:
             -c 'import sys; sys.path.insert(0, "/app"); import update, cvdupdate.cvdupdate'
           docker run --rm --read-only --user 10001 --entrypoint python meles-mirror:ci -m cvdupdate --help
 
-  # The whole chain against a real clamd from the chart's ClamAV image. Its
+  # The whole chain against a real clamd from the chart's clamd image
+  # (images/clamd, built here), run as in the chart: non-root, read-only. Its
   # database holds only an EICAR hash signature and the chart's YARA rules
   # (hack/ci/mini-clamd.sh): no download from Cisco Talos on every run.
   selftest:
     needs: test
     runs-on: ubuntu-latest
     env:
-      CLAMAV_IMAGE: docker.io/clamav/clamav:1.4@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260
+      CLAMAV_IMAGE: meles-clamd:ci
       MELES_CLAMD: tcp://127.0.0.1:3310
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - run: docker build -t "$CLAMAV_IMAGE" images/clamd
       - name: start clamd
         run: |
           hack/ci/mini-clamd.sh /tmp/clamd 3310
           sed -i 's#/tmp/clamd#/clamd#' /tmp/clamd/clamd.conf
           docker run -d --name clamd -p 127.0.0.1:3310:3310 -v /tmp/clamd:/clamd:ro \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
             --entrypoint clamd "$CLAMAV_IMAGE" --config-file=/clamd/clamd.conf
           for i in $(seq 60); do
             if (exec 3<>/dev/tcp/127.0.0.1/3310 && printf 'zPING\0' >&3 && head -c4 <&3 | grep -q PONG) 2>/dev/null; then

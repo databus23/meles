@@ -58,7 +58,7 @@ memory on a node):
 
 ```sh
 kubectl create namespace meles
-kubectl label namespace meles pod-security.kubernetes.io/enforce=baseline
+kubectl label namespace meles pod-security.kubernetes.io/enforce=restricted
 helm install meles oci://ghcr.io/movray/charts/meles --version 0.5.2 -n meles --set operator.enabled=true
 kubectl -n meles rollout status deploy/meles-clamd --timeout=15m
 kubectl get malwarereports -A                            # every image running in your cluster
@@ -525,19 +525,15 @@ to an existing clamd.
 
 ```sh
 kubectl create namespace meles
-kubectl label namespace meles pod-security.kubernetes.io/enforce=baseline
+kubectl label namespace meles pod-security.kubernetes.io/enforce=restricted
 helm install meles oci://ghcr.io/movray/charts/meles --version 0.5.2 -n meles -f my-values.yaml
 kubectl -n meles create job --from=cronjob/meles-selftest selftest-1
 kubectl -n meles port-forward svc/meles-server 8080:80
 ```
 
-The clamd image starts as root and drops privileges itself, so the namespace
-needs the `baseline` Pod Security level, not `restricted`.
-
-The default clamd image `ghcr.io/movray/meles-clamd` is built for amd64
-only, like the official ClamAV image it is based on. On arm64 nodes use the
-Debian-based ClamAV image:
-`--set clamd.image.repository=clamav/clamav-debian,clamd.image.tag=1.4`.
+Every pod of the chart runs as non-root and meets the `restricted` Pod
+Security level. The clamd image `ghcr.io/movray/meles-clamd` (ClamAV from
+the Alpine packages) is built for amd64 and arm64, like the other images.
 
 Important values (see `charts/meles/values.yaml`):
 
@@ -1048,8 +1044,7 @@ privately, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-Apache-2.0. The `meles-clamd` image used for the workers is the official
-`clamav/clamav` image with upgraded Alpine packages. It contains ClamAV,
+Apache-2.0. The `meles-clamd` image used for the workers contains ClamAV,
 licensed under GPLv2, and Alpine packages such as busybox; where to find
 their source code is described in
 [images/clamd](images/clamd/README.md#licenses-and-source-code). The YARA

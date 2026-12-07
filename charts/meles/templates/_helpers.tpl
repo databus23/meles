@@ -131,6 +131,43 @@ meles cannot tell what it contains.
 {{- end }}
 {{- end }}
 
+{{/* freshclam.conf without NotifyClamd. */}}
+{{- define "meles.freshclamConf" -}}
+{{- $fullname := include "meles.fullname" . -}}
+Foreground yes
+LogTime yes
+DatabaseDirectory /var/lib/clamav
+{{- if .Values.mirror.enabled }}
+# Only the mirror talks to Cisco Talos.
+PrivateMirror http://{{ $fullname }}-mirror
+ScriptedUpdates no
+{{- else if .Values.clamd.freshclam.privateMirror }}
+PrivateMirror {{ .Values.clamd.freshclam.privateMirror }}
+ScriptedUpdates no
+{{- end }}
+{{- range include "meles.yaraFiles" . | trim | splitList "\n" }}
+{{- if . }}
+DatabaseCustomURL http://{{ $fullname }}-mirror/rules/{{ . }}
+{{- end }}
+{{- end }}
+Checks {{ .Values.clamd.freshclam.checksPerDay }}
+{{- end }}
+
+{{/* Image of the clamd pod's containers (clamd, freshclam). */}}
+{{- define "meles.clamdImage" -}}
+{{- with .Values.clamd.image -}}
+image: "{{ .repository }}:{{ .tag | default $.Chart.AppVersion }}{{ with .digest }}@{{ . }}{{ end }}"
+imagePullPolicy: {{ .pullPolicy }}
+{{- end }}
+{{- end }}
+
+{{/* Security context of the clamd pod's containers from the clamd image. */}}
+{{- define "meles.clamdSecurityContext" -}}
+allowPrivilegeEscalation: false
+capabilities: {drop: [ALL]}
+readOnlyRootFilesystem: true
+{{- end }}
+
 {{- define "meles.clamdAddress" -}}
 {{- if include "meles.clamdAuth" . }}
 {{- printf "tls://%s-clamd:3310" (include "meles.fullname" .) }}

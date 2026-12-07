@@ -158,10 +158,11 @@ clamd:
   enabled: true
   # clamd address if clamd.enabled is false, e.g. tcp://clamd.other:3310.
   address: ""
-  # The official ClamAV image (clamav/clamav:1.4_base) with its Alpine
-  # packages upgraded, built with each meles release (images/clamd in the
-  # repository); linux/amd64 only. On arm64 nodes set repository and tag,
-  # e.g. clamav/clamav-debian and "1.4".
+  # ClamAV from the Alpine Linux packages, built with each meles release
+  # (images/clamd in the repository) for linux/amd64 and linux/arm64. The
+  # same image runs clamd, freshclam and the first download, as user 65532.
+  # Another image must have clamd, freshclam, clamdscan and sh, and run them
+  # as a user other than root.
   image:
     repository: ghcr.io/movray/meles-clamd
     # Defaults to the chart's appVersion.
@@ -232,19 +233,20 @@ clamd:
   # Appended to clamd.conf. Changing it or detectPUA changes the signature
   # version (+config.<hash>), so all images are rescanned.
   extraConfig: ""
-  # Init container that waits for the mirror to serve all three databases
-  # before freshclam starts. Must have wget. Defaults to busybox, which is
-  # multi-arch (amd64 and arm64); override if you use a private registry.
-  waitForMirror:
-    image:
-      repository: busybox
-      tag: "1"
-      pullPolicy: IfNotPresent
+  # freshclam in the clamd pod: an init container fetches the first
+  # databases, a second container checks for new ones.
   freshclam:
     # Database mirror for freshclam if mirror.enabled is false. Empty means
     # Cisco Talos directly - mind their rate limits.
     privateMirror: ""
     checksPerDay: 24
+    # freshclam loads every new database once to test it before clamd
+    # reloads it (TestDatabases): about 700 MiB for a few seconds with the
+    # full database (measured with ClamAV 1.4.7, December 2026).
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 1536Mi}
+  # clamd alone; freshclam has its own resources above.
   resources:
     requests: {cpu: 100m, memory: 1536Mi}
     # A database reload briefly needs almost twice the memory.

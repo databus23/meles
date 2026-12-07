@@ -32,7 +32,7 @@ make run-server         # web UI on http://127.0.0.1:8080, database meles.db
 make image              # build and push the multi-arch image with ko
 make image-tarball      # build the image into dist/meles.tar, no push
 make image-mirror       # the mirror's cvdupdate image, meles-mirror:dev (Docker)
-make image-clamd        # the clamd image, meles-clamd:dev (Docker, linux/amd64)
+make image-clamd        # the clamd image, meles-clamd:dev (Docker, this platform)
 ```
 
 ## Tests
@@ -146,8 +146,8 @@ hack/yara/check-clamav.sh charts/meles/rules/*.yar  # every rule loads in ClamAV
 hack/yara/check-yarax.sh yr charts/meles/rules/*.yar  # compiles in YARA-X (warnings allowed)
 ```
 
-CI runs all three (the ClamAV check in the official `clamav/clamav` image,
-the base of `meles-clamd`).
+CI runs all three (the ClamAV check with `clamscan` from the same Alpine
+release as `meles-clamd`, which has no clamscan).
 
 ## Images and releases
 
@@ -159,8 +159,8 @@ Pushing a tag `vX.Y.Z` (or `vX.Y.Z-rc.N`, a pre-release that does not move
    `cgr.dev/chainguard/static` (non-root, with an SPDX SBOM attached) and
    pushes `ghcr.io/movray/meles:X.Y.Z`; docker buildx builds the mirror's
    cvdupdate image from `images/mirror` and the clamd image from
-   `images/clamd` (the official ClamAV image with upgraded Alpine packages,
-   linux/amd64 only), and oras pushes them as
+   `images/clamd` (ClamAV from the Alpine packages; both for linux/amd64 and
+   linux/arm64 without emulation), and oras pushes them as
    `ghcr.io/movray/meles-mirror:X.Y.Z` and `ghcr.io/movray/meles-clamd:X.Y.Z`;
 2. helm packages the chart with version and `appVersion` `X.Y.Z` and pushes
    it to `oci://ghcr.io/movray/charts/meles`;

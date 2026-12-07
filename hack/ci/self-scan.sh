@@ -21,7 +21,10 @@ dir=$(mktemp -d)
 "$here/mini-clamd.sh" "$dir" 3310
 sed -i "s#$dir#/clamd#" "$dir/clamd.conf"
 chmod -R a+rwX "$dir"
-docker run --rm -v "$dir/db:/var/lib/clamav" --entrypoint freshclam "$CLAMAV_IMAGE" --foreground --stdout
+# No NotifyClamd: clamd starts after the download.
+printf 'DatabaseDirectory /var/lib/clamav\nDatabaseMirror database.clamav.net\n' > "$dir/freshclam.conf"
+docker run --rm -v "$dir/db:/var/lib/clamav" -v "$dir/freshclam.conf:/etc/clamav/freshclam.conf:ro" \
+  --entrypoint freshclam "$CLAMAV_IMAGE" --foreground --stdout
 docker run -d --name clamd -p 127.0.0.1:3310:3310 -v "$dir:/clamd:ro" \
   --entrypoint clamd "$CLAMAV_IMAGE" --config-file=/clamd/clamd.conf
 trap 'docker logs clamd 2>&1 | tail -30; docker rm -f clamd >/dev/null' EXIT
@@ -35,7 +38,26 @@ done
 "$meles" selftest --yara
 for layout in "$@"; do
   "$meles" image --input "$layout"
-  # Fixed vulnerabilities only: nothing can be done about the others here.
-  trivy image --input "$layout" --platform linux/amd64 --scanners vuln \
-    --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+  # Every platform of the image: the packages of each architecture are
+  # builds of their own.
+  index=$(jq -r '.manifests[0].digest' "$layout/index.json")
+  platforms=$(jq -r '.manifests[] | .platform | select(. != null) | "\(.os)/\(.architecture)"' \
+    "$layout/blobs/sha256/${index#sha256:}")
+  [ -n "$platforms" ] || { echo "no platforms in the image index of $layout" >&2; exit 1; }
+  for platform in $platforms; do
+    echo "trivy: $layout $platform"
+    out=$(mktemp)
+    rc=0
+    # Fixed vulnerabilities only: nothing can be done about the others here.
+    trivy image --input "$layout" --platform "$platform" --scanners vuln \
+      --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
+      --format json --output "$out" || rc=$?
+    # Without a recognised OS Trivy checks no OS packages and still passes.
+    os=$(jq -r '.Metadata.OS.Family // empty' "$out")
+    [ -n "$os" ] || { echo "trivy recognised no OS in $layout ($platform): nothing scanned" >&2; exit 1; }
+    jq -r '.Results[]? | .Target as $t | .Vulnerabilities[]? |
+      "\($t): \(.PkgName) \(.InstalledVersion) \(.VulnerabilityID) \(.Severity), fixed in \(.FixedVersion)"' "$out"
+    [ "$rc" = 0 ] || { echo "trivy: vulnerabilities in $layout ($platform)" >&2; exit 1; }
+    echo "trivy: $os $(jq -r '.Metadata.OS.Name' "$out"), no fixed HIGH or CRITICAL vulnerabilities"
+  done
 done

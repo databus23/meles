@@ -26,7 +26,9 @@ data:
     # Only meles clamd-proxy in the same pod may connect.
     TCPAddr 127.0.0.1
     {{- end }}
-    LocalSocket /tmp/clamd.sock
+    # For the probes (clamdscan) and freshclam's NotifyClamd.
+    LocalSocket /run/clamav/clamd.sock
+    TemporaryDirectory /tmp
     # meles skips larger files itself and reports them; StreamMaxLength
     # rejects them too. Sizes in bytes: clamd does not accept every suffix
     # meles does (25MB, 25MiB).
@@ -62,23 +64,9 @@ data:
     {{- . | nindent 4 }}
     {{- end }}
   freshclam.conf: |
-    Foreground yes
-    LogTime yes
-    DatabaseDirectory /var/lib/clamav
-    DatabaseOwner clamav
-    {{- if .Values.mirror.enabled }}
-    # Only the mirror talks to Cisco Talos.
-    PrivateMirror http://{{ $fullname }}-mirror
-    ScriptedUpdates no
-    {{- else if .Values.clamd.freshclam.privateMirror }}
-    PrivateMirror {{ .Values.clamd.freshclam.privateMirror }}
-    ScriptedUpdates no
-    {{- end }}
-    {{- range include "meles.yaraFiles" . | trim | splitList "\n" }}
-    {{- if . }}
-    DatabaseCustomURL http://{{ $fullname }}-mirror/rules/{{ . }}
-    {{- end }}
-    {{- end }}
-    Checks {{ .Values.clamd.freshclam.checksPerDay }}
+    {{- include "meles.freshclamConf" . | nindent 4 }}
     NotifyClamd /etc/clamav/clamd.conf
+  # The first download before clamd starts: nothing to notify.
+  freshclam-init.conf: |
+    {{- include "meles.freshclamConf" . | nindent 4 }}
 {{- end }}

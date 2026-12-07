@@ -17,7 +17,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The clamd image on a real arm64 machine: the release job builds it for
+  # arm64 without emulation and cannot run it. Same chain as the selftest job
+  # in ci.yml, against an image built here from the same Dockerfile.
+  clamd-arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      CLAMAV_IMAGE: meles-clamd:arm64
+      MELES_CLAMD: tcp://127.0.0.1:3310
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: docker build -t "$CLAMAV_IMAGE" images/clamd
+      - name: start clamd
+        run: |
+          set -eu
+          [ "$(docker image inspect -f '{{.Architecture}}' "$CLAMAV_IMAGE")" = arm64 ]
+          hack/ci/mini-clamd.sh /tmp/clamd 3310
+          sed -i 's#/tmp/clamd#/clamd#' /tmp/clamd/clamd.conf
+          docker run -d --name clamd -p 127.0.0.1:3310:3310 -v /tmp/clamd:/clamd:ro \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint clamd "$CLAMAV_IMAGE" --config-file=/clamd/clamd.conf
+          for i in $(seq 60); do
+            if (exec 3<>/dev/tcp/127.0.0.1/3310 && printf 'zPING\0' >&3 && head -c4 <&3 | grep -q PONG) 2>/dev/null; then
+              echo "clamd ready after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          docker logs clamd
+          exit 1
+      - run: |
+          docker run --rm --entrypoint freshclam "$CLAMAV_IMAGE" --version
+          docker run --rm --entrypoint clamdscan "$CLAMAV_IMAGE" --version
+      - run: go build -o /tmp/meles ./cmd/meles
+      - run: /tmp/meles selftest --yara
+      - run: make test-reload CLAMAV_IMAGE="$CLAMAV_IMAGE"
+      - if: failure()
+        run: docker logs clamd
+
   release:
+    needs: clamd-arm64
     runs-on: ubuntu-latest
     permissions:
       contents: write # GitHub release
@@ -29,8 +73,8 @@ jobs:
       IMAGE: ghcr.io/movray/meles
       # cvdupdate for the chart's database mirror (images/mirror).
       MIRROR_IMAGE: ghcr.io/movray/meles-mirror
-      # The chart's clamd workers (images/clamd): the official ClamAV image
-      # with upgraded Alpine packages, linux/amd64 only like its base.
+      # The chart's clamd workers (images/clamd): ClamAV from the Alpine
+      # packages, for linux/amd64 and linux/arm64.
       CLAMD_IMAGE: ghcr.io/movray/meles-clamd
       # BuildKit for the builds of the mirror and the clamd image.
       BUILDKIT_IMAGE: docker.io/moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
@@ -49,8 +93,9 @@ jobs:
       HELM_SHA256: a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
       TRIVY_VERSION: 0.76.1
       TRIVY_SHA256: c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0
-      # Keep in line with the selftest job in ci.yml.
-      CLAMAV_IMAGE: docker.io/clamav/clamav:1.4@sha256:3bba6dd5ac6663d55b80f86a3126e146612d93b593cc2617188d13f637d91260
+      # The clamd for the scans: the clamd image of this release, built
+      # for this machine.
+      CLAMAV_IMAGE: meles-clamd:scan
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,8 +204,9 @@ jobs:
             *) echo "no digest in the mirror's OCI layout: $digest" >&2; exit 1 ;;
           esac
           echo "MIRROR_DIGEST=$digest" >> "$GITHUB_ENV"
-          # apk upgrade runs in the image: amd64 only, no emulation.
-          docker buildx build --builder meles-build --platform=linux/amd64 \
+          # apk installs the packages of each architecture on the build
+          # platform: no emulation for arm64 either.
+          docker buildx build --builder meles-build --platform=linux/amd64,linux/arm64 \
             --provenance=false --sbom=false -t "$CLAMD_IMAGE:$VERSION" \
             --output "type=oci,dest=$OUT/clamd-layout,tar=false" images/clamd
           digest="$(jq -r '.manifests[0].digest' "$OUT/clamd-layout/index.json")"
@@ -169,6 +215,8 @@ jobs:
             *) echo "no digest in the clamd image's OCI layout: $digest" >&2; exit 1 ;;
           esac
           echo "CLAMD_DIGEST=$digest" >> "$GITHUB_ENV"
+          docker buildx build --builder meles-build --platform=linux/amd64 \
+            --provenance=false --sbom=false -t "$CLAMAV_IMAGE" --load images/clamd
           go build -o "$OUT/meles" ./cmd/meles
           hack/ci/self-scan.sh "$OUT/meles" "$OUT/layout" "$OUT/mirror-layout" "$OUT/clamd-layout"
 

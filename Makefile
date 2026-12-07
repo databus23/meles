@@ -34,8 +34,9 @@ test-integration:
 # The reload tests of clamd-proxy against a clamd of their own in Docker
 # (hack/ci/reload-clamd.sh), with a database directory they write.
 RELOAD_DIR     ?= /tmp/meles-reload-clamd
-CLAMAV_IMAGE   ?= $(shell sed -n 's/^FROM //p' images/clamd/Dockerfile)
-test-reload:
+# The chart's clamd image, built from images/clamd (make image-clamd).
+CLAMAV_IMAGE   ?= meles-clamd:dev
+test-reload: $(if $(filter meles-clamd:dev,$(CLAMAV_IMAGE)),image-clamd)
 	CLAMAV_IMAGE=$(CLAMAV_IMAGE) hack/ci/reload-clamd.sh $(RELOAD_DIR) 3312
 	MELES_TEST_CLAMD_RELOAD=tcp://127.0.0.1:3312 MELES_TEST_CLAMD_RELOAD_DB=$(RELOAD_DIR)/db \
 		go test -race -count=1 -tags integration -run Reload -v ./internal/clamdproxy/; \
@@ -89,8 +90,10 @@ image-tarball:
 image-mirror:
 	docker build -t meles-mirror:dev images/mirror
 
+# The clamd image (images/clamd) for this platform, with Docker; the release
+# workflow builds and publishes it for linux/amd64 and linux/arm64.
 image-clamd:
-	docker build --platform linux/amd64 -t meles-clamd:dev images/clamd
+	docker build -t meles-clamd:dev images/clamd
 
 clean:
 	rm -rf bin dist
