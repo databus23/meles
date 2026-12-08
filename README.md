@@ -21,6 +21,10 @@ vulnerability scanners and runtime detection such as Falco; it replaces neither.
 The name comes from *Meles meles*, the European badger – it digs through the
 layers.
 
+**Demo video (4 minutes):** a deleted file found in an image, the CLI, the
+operator, the scan gate and ignore rules –
+[watch it on itknecht.de](https://itknecht.de/blog/meles-demo-video/).
+
 ## What you get
 
 <picture>
