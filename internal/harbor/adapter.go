@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -396,11 +397,16 @@ func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport 
 	return out
 }
 
-// merge adds meles' entries to the upstream's report.
+// merge adds meles' entries and report attributes to the upstream's report.
 func merge(up, mel *VulnerabilityReport) *VulnerabilityReport {
 	out := *up
 	out.Vulnerabilities = append(slices.Clone(up.Vulnerabilities), mel.Vulnerabilities...)
 	out.Scanner = Scanner{Name: "meles + " + up.Scanner.Name, Vendor: "meles, " + up.Scanner.Vendor, Version: mel.Scanner.Version + ", " + up.Scanner.Version}
+	out.VendorAttributes = maps.Clone(up.VendorAttributes)
+	if out.VendorAttributes == nil {
+		out.VendorAttributes = map[string]any{}
+	}
+	out.VendorAttributes["meles"] = mel.VendorAttributes["meles"]
 	if severityRank(up.Severity) > severityRank(mel.Severity) {
 		out.Severity = up.Severity
 	} else {

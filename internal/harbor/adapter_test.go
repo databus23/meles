@@ -275,7 +275,8 @@ func TestAdapterChainsUpstream(t *testing.T) {
 				return
 			}
 			json.NewEncoder(w).Encode(VulnerabilityReport{Scanner: Scanner{Name: "Trivy", Vendor: "Aqua Security", Version: "0.60"}, Severity: "High",
-				Vulnerabilities: []Vulnerability{{ID: "CVE-2026-0001", Package: "openssl", Version: "3.0.1", FixVersion: "3.0.2", Severity: "High"}}})
+				Vulnerabilities:  []Vulnerability{{ID: "CVE-2026-0001", Package: "openssl", Version: "3.0.1", FixVersion: "3.0.2", Severity: "High"}},
+				VendorAttributes: map[string]any{"trivy": "db 2"}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -293,6 +294,10 @@ func TestAdapterChainsUpstream(t *testing.T) {
 	r := report(t, out)
 	if status != http.StatusOK || r.Severity != "Critical" || len(r.Vulnerabilities) != 2 || r.Vulnerabilities[0].ID != "CVE-2026-0001" || r.Vulnerabilities[1].ID != "Eicar-Test-Signature" {
 		t.Errorf("merged report: %d %s", status, out)
+	}
+	// Both scanners' report attributes survive the merge.
+	if !strings.Contains(out, `"vendor_attributes":{"meles":{"engine":{"engine":"fake","signatures":"1","raw":"fake/1"}},"trivy":"db 2"}`) {
+		t.Errorf("merged report attributes: %s", out)
 	}
 	if p := got.Load(); p == nil || *p != body {
 		t.Errorf("upstream got %v, want Harbor's request unchanged", p)
