@@ -394,3 +394,84 @@ func TestScanArtifacts(t *testing.T) {
 		})
 	}
 }
+
+// The size of a layer that is no tar archive is only known once it was read:
+// the limits apply to it all the same.
+func TestScanBlobLimits(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	small := strings.Repeat("a", 200) + testimage.EICAR()
+	big := strings.Repeat("a", 2*bufferLimit) + testimage.EICAR()
+	tests := []struct {
+		name          string
+		content       string
+		limits        extract.Limits
+		engine        *fake.Engine
+		want          []string
+		wantSignature string
+		wantErr       error
+	}{
+		{"in memory within max file size", small, extract.Limits{MaxFileSize: 1000}, &fake.Engine{}, []string{"/(layer content) present"}, "", nil},
+		{"in memory over max file size", small, extract.Limits{MaxFileSize: 100}, &fake.Engine{}, nil, extract.SigMaxFileSize, nil},
+		{"streamed within max file size", big, extract.Limits{MaxFileSize: 4 * bufferLimit}, &fake.Engine{}, []string{"/(layer content) present"}, "", nil},
+		{"streamed over max file size", big, extract.Limits{MaxFileSize: bufferLimit + 1}, &fake.Engine{}, nil, extract.SigMaxFileSize, nil},
+		{"refused by the engine", big, extract.Limits{MaxFileSize: 4 * bufferLimit}, &fake.Engine{MaxSize: bufferLimit}, nil, extract.SigEngineTooBig, nil},
+		// The rest of a refused stream is read for its hash: it may turn
+		// out to be over the max file size.
+		{"refused by the engine over max file size", big, extract.Limits{MaxFileSize: bufferLimit * 3 / 2}, &fake.Engine{MaxSize: bufferLimit}, nil, extract.SigMaxFileSize, nil},
+		{"over max layer size", small, extract.Limits{MaxLayerSize: 100}, &fake.Engine{}, nil, "", extract.ErrLimitExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
+				[]testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: []byte(tt.content)}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Push("blob", img); err != nil {
+				t.Fatal(err)
+			}
+			s := newScanner(tt.engine, nil)
+			s.Limits = tt.limits
+			rep, err := s.Scan(context.Background(), reg.Ref("blob"), source.PlatformFilter{}, nil)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("findings = %v, want %v", got, tt.want)
+			}
+			// Flagged and skipped content carries its size and the hash of
+			// all of it, for ignore rules.
+			sum := sha256.Sum256([]byte(tt.content))
+			for _, f := range rep.Findings() {
+				if f.SHA256 != hex.EncodeToString(sum[:]) {
+					t.Errorf("finding %s: sha256 %q", f.Path, f.SHA256)
+				}
+			}
+			skipped := rep.Skipped()
+			if tt.wantSignature == "" {
+				if len(skipped) != 0 || !rep.Complete {
+					t.Errorf("skipped = %+v, complete = %v", skipped, rep.Complete)
+				}
+				return
+			}
+			if len(skipped) != 1 || rep.Complete {
+				t.Fatalf("skipped = %+v, complete = %v, want one skipped file", skipped, rep.Complete)
+			}
+			sk := skipped[0]
+			if sk.Path != extract.BlobPath || sk.Signature != tt.wantSignature || sk.Size != int64(len(tt.content)) || sk.SHA256 != hex.EncodeToString(sum[:]) {
+				t.Errorf("skipped %+v", sk)
+			}
+		})
+	}
+}

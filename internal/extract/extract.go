@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"path"
@@ -19,6 +20,10 @@ import (
 // ErrLimitExceeded is returned (wrapped) when a layer exceeds a hard limit.
 // A layer that exceeds a hard limit is never reported as clean.
 var ErrLimitExceeded = errors.New("limit exceeded")
+
+// ErrMaxFileSize is returned by the reader of a file of unknown size (see
+// Blob) once it exceeds Limits.MaxFileSize. The file is reported as skipped.
+var ErrMaxFileSize = errors.New("larger than max file size")
 
 const (
 	whiteoutPrefix = ".wh."
@@ -201,18 +206,66 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 
 // Blob reads the uncompressed layer r that is no archive, such as an in-toto
 // attestation, and passes its whole content to fn as one file at BlobPath.
-// Like Walk, it reads r to the end.
-func Blob(r io.Reader, fn func(File) error) (*Layer, error) {
-	cr := &countingReader{r: r}
-	if err := fn(File{Path: BlobPath, Size: -1, Content: cr}); err != nil {
+// Its size is only known once read: reading File.Content fails with
+// ErrMaxFileSize beyond lim.MaxFileSize, and Blob then reports the content
+// as skipped. Like Walk, Blob reads r to the end.
+func Blob(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
+	b := &blobReader{r: r, h: sha256.New(), lim: lim}
+	err := fn(File{Path: BlobPath, Size: -1, Content: b})
+	if errors.Is(b.err, ErrLimitExceeded) {
+		return nil, b.err
+	}
+	tooLarge := errors.Is(b.err, ErrMaxFileSize)
+	if err != nil && !tooLarge {
 		return nil, err
 	}
-	if _, err := io.Copy(io.Discard, cr); err != nil {
+	// The rest is read for the hash of the content and so that the caller
+	// can verify the layer.
+	b.lim.MaxFileSize, b.err = 0, nil
+	if _, err := io.Copy(io.Discard, b); err != nil {
+		if errors.Is(err, ErrLimitExceeded) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("read: %w", err)
 	}
 	// BlobPath is no entry: it must not hide the content of another
 	// layer that is no archive.
-	return &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}, Files: 1, Bytes: cr.n}, nil
+	l := &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}, Bytes: b.n}
+	if tooLarge {
+		l.Skipped = append(l.Skipped, Skipped{Path: BlobPath, Size: b.n, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: hex.EncodeToString(b.h.Sum(nil))})
+	} else {
+		l.Files = 1
+	}
+	return l, nil
+}
+
+// blobReader counts and hashes the content of a layer that is no archive
+// and enforces the limits on it. Once a limit is exceeded, it keeps
+// returning that error.
+type blobReader struct {
+	r   io.Reader
+	h   hash.Hash
+	lim Limits
+	n   int64
+	err error
+}
+
+func (b *blobReader) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	b.h.Write(p[:n])
+	switch {
+	case b.lim.MaxLayerSize > 0 && b.n > b.lim.MaxLayerSize:
+		b.err = fmt.Errorf("larger than %d bytes: %w", b.lim.MaxLayerSize, ErrLimitExceeded)
+	case b.lim.MaxFileSize > 0 && b.n > b.lim.MaxFileSize:
+		b.err = ErrMaxFileSize
+	default:
+		return n, err
+	}
+	return n, b.err
 }
 
 // trailingData reads what follows the end of the archive. Zero padding is

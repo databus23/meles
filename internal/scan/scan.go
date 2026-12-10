@@ -292,6 +292,14 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 	return rep, nil
 }
 
+// byteCount counts the bytes written to it.
+type byteCount int64
+
+func (c *byteCount) Write(p []byte) (int, error) {
+	*c += byteCount(len(p))
+	return len(p), nil
+}
+
 // scanFile scans one queued file on *sess, opening the session first if
 // needed, and records the result in the file's layer.
 func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob) error {
@@ -302,14 +310,17 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		}
 	}
 	// The hash of flagged and skipped files lets ignore rules name exactly
-	// that content. Streamed files are hashed while they are read.
+	// that content. Streamed files are hashed and counted while they are
+	// read: the size of a layer that is no archive is not known before.
 	var r io.Reader
 	streamHash := sha256.New()
+	var streamed byteCount
 	if j.stream != nil {
-		r = io.TeeReader(j.stream, streamHash)
+		r = io.TeeReader(j.stream, io.MultiWriter(streamHash, &streamed))
 	} else {
 		r = bytes.NewReader(j.data)
 	}
+	// sum and size are only valid once sum read the rest of the file.
 	sum := func() (string, error) {
 		if j.stream == nil {
 			h := sha256.Sum256(j.data)
@@ -321,20 +332,38 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		}
 		return hex.EncodeToString(streamHash.Sum(nil)), nil
 	}
+	size := func() int64 {
+		if j.size < 0 {
+			return int64(streamed)
+		}
+		return j.size
+	}
 	er := &errReader{r: r}
 	r = er
 	sig, err := (*sess).Scan(ctx, r)
+	if errors.Is(er.err, extract.ErrMaxFileSize) {
+		// The content of a layer that is no archive is over MaxFileSize;
+		// extract.Blob reports it as skipped. The stream was cut off, so
+		// the next file gets a new session.
+		(*sess).Close()
+		*sess = nil
+		return nil
+	}
 	if errors.Is(err, engine.ErrTooLarge) {
 		// Not scanned, like a file above MaxFileSize. The engine dropped
 		// the session; the next file gets a new one.
 		(*sess).Close()
 		*sess = nil
 		h, err := sum()
+		if errors.Is(err, extract.ErrMaxFileSize) {
+			// Reported by extract.Blob, as above.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		j.res.mu.Lock()
-		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: j.size, Reason: "refused by the engine as too large (clamd: StreamMaxLength below --max-file-size)", Signature: extract.SigEngineTooBig, SHA256: h})
+		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "refused by the engine as too large (clamd: StreamMaxLength below --max-file-size)", Signature: extract.SigEngineTooBig, SHA256: h})
 		j.res.mu.Unlock()
 		return nil
 	}
@@ -354,7 +383,7 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	j.res.mu.Lock()
 	defer j.res.mu.Unlock()
 	if strings.HasPrefix(sig, limitSignaturePrefix) {
-		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: j.size, Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
+		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
 	} else {
 		j.res.hits = append(j.res.hits, hit{j.path, sig, h})
 	}
@@ -415,7 +444,7 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 	if isTar(mt) {
 		meta, err = extract.Walk(r, s.Limits, queue)
 	} else {
-		meta, err = extract.Blob(r, queue)
+		meta, err = extract.Blob(r, s.Limits, queue)
 	}
 	if err != nil {
 		return err
