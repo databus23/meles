@@ -21,6 +21,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/movray/meles/internal/engine"
@@ -377,16 +378,22 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 	defer rc.Close()
 	h := sha256.New()
 	r := io.TeeReader(rc, h)
-	meta, err := extract.Walk(r, s.Limits, func(f extract.File) error {
+	queue := func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size}
 		if f.Size > bufferLimit {
 			job.stream, job.done = f.Content, make(chan error, 1)
 		} else {
-			data, err := io.ReadAll(f.Content)
+			// A file of unknown size (-1) is only read into memory if it
+			// ends within bufferLimit.
+			data, err := io.ReadAll(io.LimitReader(f.Content, bufferLimit+1))
 			if err != nil {
 				return fmt.Errorf("read %s: %w", f.Path, err)
 			}
-			job.data, job.size = data, int64(len(data))
+			if len(data) > bufferLimit {
+				job.stream, job.done = io.MultiReader(bytes.NewReader(data), f.Content), make(chan error, 1)
+			} else {
+				job.data, job.size = data, int64(len(data))
+			}
 		}
 		select {
 		case jobs <- job:
@@ -399,12 +406,22 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 		// The worker reads from the layer: wait until it is done. It always
 		// answers, and quickly once ctx is cancelled.
 		return <-job.done
-	})
+	}
+	mt, err := l.MediaType()
+	if err != nil {
+		return fmt.Errorf("media type: %w", err)
+	}
+	var meta *extract.Layer
+	if isTar(mt) {
+		meta, err = extract.Walk(r, s.Limits, queue)
+	} else {
+		meta, err = extract.Blob(r, queue)
+	}
 	if err != nil {
 		return err
 	}
-	// Walk read to the end, so go-containerregistry has verified the blob
-	// digest at EOF.
+	// Walk and Blob read to the end, so go-containerregistry has verified
+	// the blob digest at EOF.
 	if got := hex.EncodeToString(h.Sum(nil)); withDiffID && got != diffID.Hex {
 		return fmt.Errorf("content does not match diffID (got sha256:%s)", got)
 	}
@@ -456,6 +473,18 @@ func buildPlatformReport(p source.PlatformImage, layers []LayerReport, results [
 		return fa.Path < fb.Path
 	})
 	return pr
+}
+
+// isTar reports whether a layer of media type mt is a tar archive, as are
+// image layers (OCI and Docker) and Helm charts. Other layers, such as
+// in-toto attestations, are scanned as one file.
+func isTar(mt types.MediaType) bool {
+	for _, suffix := range []string{".tar", ".tar+gzip", ".tar+zstd", ".tar.gzip"} {
+		if strings.HasSuffix(string(mt), suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // history returns the CreatedBy instruction of each non-empty layer.

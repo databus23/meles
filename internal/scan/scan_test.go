@@ -361,6 +361,13 @@ func TestScanArtifacts(t *testing.T) {
 		{"helm chart", "application/vnd.cncf.helm.config.v1+json", `{"name":"mychart","version":"0.1.0"}`,
 			[]testimage.ArtifactLayer{{MediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip", Content: chart}},
 			[]string{"/mychart/templates/eicar.yaml present"}},
+		// A layer that is no tar archive is scanned as one file.
+		{"attestation", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{
+				{MediaType: "application/vnd.in-toto+json", Content: []byte(`{"_type":"https://in-toto.io/Statement/v1"}`)},
+				{MediaType: "application/vnd.in-toto+json", Content: []byte(testimage.EICAR())},
+			},
+			[]string{"/(layer content) present"}},
 	}
 	s := newScanner(&fake.Engine{}, nil)
 	for _, tt := range tests {

@@ -39,7 +39,8 @@ type Limits struct {
 }
 
 // File is a regular file of a layer. Content is only valid during the
-// callback passed to Walk.
+// callback passed to Walk or Blob. Size is -1 for the content of a layer
+// that is no archive: it is only known once the content was read.
 type File struct {
 	Path    string
 	Size    int64
@@ -58,6 +59,10 @@ const (
 // TrailingDataPath stands for the data after the end of a tar archive, which
 // is no file and has no path of its own.
 const TrailingDataPath = "/(data after the end of the archive)"
+
+// BlobPath stands for the content of a layer that is no archive, which has
+// no path of its own.
+const BlobPath = "/(layer content)"
 
 // Skipped is a file that was not scanned.
 type Skipped struct {
@@ -192,6 +197,22 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 		}
 		l.Files++
 	}
+}
+
+// Blob reads the uncompressed layer r that is no archive, such as an in-toto
+// attestation, and passes its whole content to fn as one file at BlobPath.
+// Like Walk, it reads r to the end.
+func Blob(r io.Reader, fn func(File) error) (*Layer, error) {
+	cr := &countingReader{r: r}
+	if err := fn(File{Path: BlobPath, Size: -1, Content: cr}); err != nil {
+		return nil, err
+	}
+	if _, err := io.Copy(io.Discard, cr); err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	// BlobPath is no entry: it must not hide the content of another
+	// layer that is no archive.
+	return &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}, Files: 1, Bytes: cr.n}, nil
 }
 
 // trailingData reads what follows the end of the archive. Zero padding is
