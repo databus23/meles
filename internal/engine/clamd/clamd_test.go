@@ -9,12 +9,12 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/movray/meles/internal/engine"
+	"github.com/movray/meles/internal/testsock"
 )
 
 // fakeClamd speaks enough of the clamd protocol for the client: VERSION,
@@ -22,7 +22,7 @@ import (
 // infected, streams containing "ERROR" get an error reply.
 func fakeClamd(t *testing.T) string {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "clamd.sock")
+	sock := testsock.Path(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestParseReply(t *testing.T) {
 // clamd closes a session that waits longer than IdleTimeout (default 30s)
 // for the next command. The fake below does the same after 200ms.
 func TestSessionReconnectsAfterIdleTimeout(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "clamd.sock")
+	sock := testsock.Path(t)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)

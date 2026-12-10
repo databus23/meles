@@ -26,6 +26,7 @@ import (
 
 	"github.com/movray/meles/internal/engine/clamd"
 	"github.com/movray/meles/internal/rulescanary"
+	"github.com/movray/meles/internal/testsock"
 )
 
 // fakeClamd records the commands it receives and answers VERSION and
@@ -115,9 +116,7 @@ type env struct {
 
 func setup(t *testing.T, opts ...func(*Proxy)) *env {
 	t.Helper()
-	dir := t.TempDir()
-
-	upSock := filepath.Join(dir, "clamd.sock")
+	upSock := testsock.Path(t)
 	upLn, err := net.Listen("unix", upSock)
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +496,7 @@ func (f *fakeClamd) count(cmd string) int {
 }
 
 func TestReloadOnStart(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "clamd.sock")
+	sock := testsock.Path(t)
 	fc := &fakeClamd{}
 	// listen starts the fake clamd; the returned function stops it, as a
 	// restart of the clamd container would.
