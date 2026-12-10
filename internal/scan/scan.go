@@ -223,10 +223,16 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 				if li < len(createdBy) {
 					lr.CreatedBy = createdBy[li]
 				}
+				mt, err := l.MediaType()
+				if err != nil {
+					return fmt.Errorf("%s: layer %d media type: %w", p.Platform, li+1, err)
+				}
+				tar := isTar(mt)
 				// The key includes the blob digest: the diffID comes from the
 				// image config and is only trusted once the layer was read
-				// and verified against it.
-				key := cacheKey(lr.Digest, lr.DiffID, version, s.Limits)
+				// and verified against it. The media type decides how the
+				// layer is read, so the same blob may give two results.
+				key := cacheKey(lr.Digest, lr.DiffID, tar, version, s.Limits)
 				res, cached := s.Cache.get(key)
 				if !cached {
 					res, cached = fresh[key]
@@ -236,7 +242,7 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 						progress(Progress{Platform: p.Platform, Layer: li + 1, Layers: len(layers)})
 					}
 					res = &layerResult{}
-					if err := s.walkLayer(gctx, l, diffID, res, jobs); err != nil {
+					if err := s.walkLayer(gctx, l, diffID, tar, res, jobs); err != nil {
 						return fmt.Errorf("%s: layer %d (%s): %w", p.Platform, li+1, cmp.Or(lr.DiffID, lr.Digest), err)
 					}
 					fresh[key] = res
@@ -390,12 +396,13 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	return nil
 }
 
-// walkLayer reads layer l and queues its files. It returns once all files
+// walkLayer reads layer l and queues its files: as a tar archive if tar is
+// set, else as one file. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
 // that the blob digest is verified, and checks the uncompressed content
 // against diffID from the image config, unless diffID is the zero Hash
 // because the config has none.
-func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res *layerResult, jobs chan<- scanJob) error {
+func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar bool, res *layerResult, jobs chan<- scanJob) error {
 	withDiffID := diffID != v1.Hash{}
 	if withDiffID && diffID.Algorithm != "sha256" {
 		return fmt.Errorf("unsupported diffID algorithm %q", diffID.Algorithm)
@@ -436,12 +443,8 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 		// answers, and quickly once ctx is cancelled.
 		return <-job.done
 	}
-	mt, err := l.MediaType()
-	if err != nil {
-		return fmt.Errorf("media type: %w", err)
-	}
 	var meta *extract.Layer
-	if isTar(mt) {
+	if tar {
 		meta, err = extract.Walk(r, s.Limits, queue)
 	} else {
 		meta, err = extract.Blob(r, s.Limits, queue)

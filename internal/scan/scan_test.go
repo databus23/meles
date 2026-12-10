@@ -459,6 +459,46 @@ func hashes(t *testing.T, ss []string) []v1.Hash {
 	return out
 }
 
+// The media type decides how a layer is read: the same blob as a tar layer
+// and as another layer has two cache entries.
+func TestScanCacheByMediaType(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	eicarTar, err := testimage.Tar(map[string]string{"/opt/eicar.com": testimage.EICAR()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := newScanner(&fake.Engine{}, NewCache(100))
+	for _, tt := range []struct {
+		mediaType types.MediaType
+		want      []string
+	}{
+		{"application/vnd.oci.image.layer.v1.tar", []string{"/opt/eicar.com present"}},
+		{"application/octet-stream", []string{"/(layer content) present"}},
+		{"application/vnd.oci.image.layer.v1.tar", []string{"/opt/eicar.com present"}},
+	} {
+		img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
+			[]testimage.ArtifactLayer{{MediaType: tt.mediaType, Content: eicarTar}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Push("artifact", img); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+			t.Errorf("%s: findings = %v, want %v", tt.mediaType, got, tt.want)
+		}
+	}
+}
+
 // The size of a layer that is no tar archive is only known once it was read:
 // the limits apply to it all the same.
 func TestScanBlobLimits(t *testing.T) {
