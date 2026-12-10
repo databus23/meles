@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/movray/meles/internal/engine/fake"
 	"github.com/movray/meles/internal/extract"
@@ -351,23 +353,66 @@ func TestScanArtifacts(t *testing.T) {
 	}
 	defer reg.Close()
 
+	eicarTar, err := testimage.Tar(map[string]string{"/opt/eicar.com": testimage.EICAR()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eicarTarZstd := zw.EncodeAll(eicarTar, nil)
+	eicar := []byte(testimage.EICAR())
+	eicarSum := sha256.Sum256(eicar)
+	eicarDiffID := "sha256:" + hex.EncodeToString(eicarSum[:])
+	otherDiffID := "sha256:" + strings.Repeat("0", 64)
+	// imageConfig is the config of an image with diffIDs.
+	imageConfig := func(diffIDs ...string) string {
+		b, err := json.Marshal(v1.ConfigFile{RootFS: v1.RootFS{Type: "layers", DiffIDs: hashes(t, diffIDs)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	inToto := []testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: eicar}}
+
 	tests := []struct {
 		name       string
 		configType types.MediaType
 		config     string
 		layers     []testimage.ArtifactLayer
 		want       []string
+		wantDiffID string
+		wantErr    string
 	}{
 		{"helm chart", "application/vnd.cncf.helm.config.v1+json", `{"name":"mychart","version":"0.1.0"}`,
 			[]testimage.ArtifactLayer{{MediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip", Content: chart}},
-			[]string{"/mychart/templates/eicar.yaml present"}},
+			[]string{"/mychart/templates/eicar.yaml present"}, "", ""},
+		{"uncompressed tar", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.oci.image.layer.v1.tar", Content: eicarTar}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		{"zstd tar", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.oci.image.layer.v1.tar+zstd", Content: eicarTarZstd}},
+			[]string{"/opt/eicar.com present"}, "", ""},
 		// A layer that is no tar archive is scanned as one file.
 		{"attestation", "application/vnd.oci.empty.v1+json", `{}`,
 			[]testimage.ArtifactLayer{
 				{MediaType: "application/vnd.in-toto+json", Content: []byte(`{"_type":"https://in-toto.io/Statement/v1"}`)},
-				{MediaType: "application/vnd.in-toto+json", Content: []byte(testimage.EICAR())},
+				{MediaType: "application/vnd.in-toto+json", Content: eicar},
 			},
-			[]string{"/(layer content) present"}},
+			[]string{"/(layer content) present"}, "", ""},
+		// The media type decides, not the content.
+		{"tar of another media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/octet-stream", Content: eicarTar}},
+			[]string{"/(layer content) present"}, "", ""},
+		// A config with diffIDs is trusted only once the layer matches it,
+		// whatever the layer is.
+		{"diffID of a layer that is no tar archive", "application/vnd.oci.image.config.v1+json", imageConfig(eicarDiffID),
+			inToto, []string{"/(layer content) present"}, eicarDiffID, ""},
+		{"wrong diffID", "application/vnd.oci.image.config.v1+json", imageConfig(otherDiffID),
+			inToto, nil, "", "content does not match diffID"},
+		{"diffIDs in the wrong count", "application/vnd.oci.image.config.v1+json", imageConfig(eicarDiffID, otherDiffID),
+			inToto, nil, "", "mismatched fs layers"},
 	}
 	s := newScanner(&fake.Engine{}, nil)
 	for _, tt := range tests {
@@ -380,6 +425,12 @@ func TestScanArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -387,12 +438,25 @@ func TestScanArtifacts(t *testing.T) {
 				t.Errorf("findings = %v, want %v", got, tt.want)
 			}
 			for _, l := range rep.Platforms[0].Layers {
-				if l.DiffID != "" || l.Digest == "" {
-					t.Errorf("layer %+v, want a digest and no diffID", l)
+				if l.DiffID != tt.wantDiffID || l.Digest == "" {
+					t.Errorf("layer %+v, want a digest and diffID %q", l, tt.wantDiffID)
 				}
 			}
 		})
 	}
+}
+
+func hashes(t *testing.T, ss []string) []v1.Hash {
+	t.Helper()
+	var out []v1.Hash
+	for _, s := range ss {
+		h, err := v1.NewHash(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // The size of a layer that is no tar archive is only known once it was read:

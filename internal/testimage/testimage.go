@@ -196,7 +196,7 @@ func Build(layers []Layer) (v1.Image, error) {
 func BuildPlatform(layers []Layer, p v1.Platform) (v1.Image, error) {
 	img := empty.Image
 	for _, tl := range layers {
-		b, err := tarBytes(tl.Files)
+		b, err := Tar(tl.Files)
 		if err != nil {
 			return nil, err
 		}
@@ -261,9 +261,9 @@ type artifact struct {
 	layers           map[v1.Hash]v1.Layer
 }
 
-func (a *artifact) RawConfigFile() ([]byte, error)         { return a.config, nil }
-func (a *artifact) MediaType() (types.MediaType, error)    { return types.OCIManifestSchema1, nil }
-func (a *artifact) RawManifest() ([]byte, error)           { return a.manifest, nil }
+func (a *artifact) RawConfigFile() ([]byte, error)      { return a.config, nil }
+func (a *artifact) MediaType() (types.MediaType, error) { return types.OCIManifestSchema1, nil }
+func (a *artifact) RawManifest() ([]byte, error)        { return a.manifest, nil }
 func (a *artifact) LayerByDigest(h v1.Hash) (partial.CompressedLayer, error) {
 	l, ok := a.layers[h]
 	if !ok {
@@ -274,7 +274,7 @@ func (a *artifact) LayerByDigest(h v1.Hash) (partial.CompressedLayer, error) {
 
 // TarGzip returns a gzip-compressed tar archive of files.
 func TarGzip(files map[string]string) ([]byte, error) {
-	b, err := tarBytes(files)
+	b, err := Tar(files)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,8 @@ func TarGzip(files map[string]string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func tarBytes(files map[string]string) ([]byte, error) {
+// Tar returns a tar archive of files.
+func Tar(files map[string]string) ([]byte, error) {
 	names := make([]string, 0, len(files))
 	for n := range files {
 		names = append(names, n)
