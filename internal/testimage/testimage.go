@@ -7,6 +7,8 @@ package testimage
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -21,8 +23,11 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 // EICAR returns the EICAR test string. It is assembled at runtime so that
@@ -213,6 +218,75 @@ func BuildPlatform(layers []Layer, p v1.Platform) (v1.Image, error) {
 	cf = cf.DeepCopy()
 	cf.OS, cf.Architecture, cf.Variant = p.OS, p.Architecture, p.Variant
 	return mutate.ConfigFile(img, cf)
+}
+
+// ArtifactLayer is a layer of an OCI artifact. Content is the blob as stored
+// in the registry.
+type ArtifactLayer struct {
+	MediaType types.MediaType
+	Content   []byte
+}
+
+// BuildArtifact creates an OCI artifact such as a Helm chart or a BuildKit
+// attestation: the config is stored as given, so unlike the config of an
+// image it has no rootfs.diff_ids.
+func BuildArtifact(configType types.MediaType, config []byte, layers []ArtifactLayer) (v1.Image, error) {
+	a := &artifact{config: config, layers: map[v1.Hash]v1.Layer{}}
+	cfgDigest, cfgSize, err := v1.SHA256(bytes.NewReader(config))
+	if err != nil {
+		return nil, fmt.Errorf("config digest: %w", err)
+	}
+	m := v1.Manifest{
+		SchemaVersion: 2,
+		MediaType:     types.OCIManifestSchema1,
+		Config:        v1.Descriptor{MediaType: configType, Digest: cfgDigest, Size: cfgSize},
+	}
+	for _, al := range layers {
+		l := static.NewLayer(al.Content, al.MediaType)
+		d, err := l.Digest()
+		if err != nil {
+			return nil, fmt.Errorf("layer digest: %w", err)
+		}
+		a.layers[d] = l
+		m.Layers = append(m.Layers, v1.Descriptor{MediaType: al.MediaType, Digest: d, Size: int64(len(al.Content))})
+	}
+	if a.manifest, err = json.Marshal(m); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	return partial.CompressedToImage(a)
+}
+
+type artifact struct {
+	config, manifest []byte
+	layers           map[v1.Hash]v1.Layer
+}
+
+func (a *artifact) RawConfigFile() ([]byte, error)         { return a.config, nil }
+func (a *artifact) MediaType() (types.MediaType, error)    { return types.OCIManifestSchema1, nil }
+func (a *artifact) RawManifest() ([]byte, error)           { return a.manifest, nil }
+func (a *artifact) LayerByDigest(h v1.Hash) (partial.CompressedLayer, error) {
+	l, ok := a.layers[h]
+	if !ok {
+		return nil, fmt.Errorf("unknown layer %s", h)
+	}
+	return l, nil
+}
+
+// TarGzip returns a gzip-compressed tar archive of files.
+func TarGzip(files map[string]string) ([]byte, error) {
+	b, err := tarBytes(files)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(b); err != nil {
+		return nil, fmt.Errorf("gzip: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return nil, fmt.Errorf("gzip: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 func tarBytes(files map[string]string) ([]byte, error) {

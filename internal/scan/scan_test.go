@@ -13,6 +13,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/movray/meles/internal/engine/fake"
 	"github.com/movray/meles/internal/extract"
@@ -331,5 +332,58 @@ func TestScanLocalInput(t *testing.T) {
 	}
 	if rep.Ref != "docker.io/acme/app:1" || rep.Input != dir || rep.Platforms[0].Layers[1].CreatedBy == "" {
 		t.Errorf("ref %q, input %q, layers %+v", rep.Ref, rep.Input, rep.Platforms[0].Layers)
+	}
+}
+
+// OCI artifacts other than images have no rootfs.diff_ids in their config:
+// their layers are identified by the blob digest.
+func TestScanArtifacts(t *testing.T) {
+	chart, err := testimage.TarGzip(map[string]string{
+		"/mychart/Chart.yaml":           "apiVersion: v2\nname: mychart\nversion: 0.1.0\n",
+		"/mychart/templates/eicar.yaml": testimage.EICAR(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	tests := []struct {
+		name       string
+		configType types.MediaType
+		config     string
+		layers     []testimage.ArtifactLayer
+		want       []string
+	}{
+		{"helm chart", "application/vnd.cncf.helm.config.v1+json", `{"name":"mychart","version":"0.1.0"}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip", Content: chart}},
+			[]string{"/mychart/templates/eicar.yaml present"}},
+	}
+	s := newScanner(&fake.Engine{}, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := testimage.BuildArtifact(tt.configType, []byte(tt.config), tt.layers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Push("artifact", img); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("findings = %v, want %v", got, tt.want)
+			}
+			for _, l := range rep.Platforms[0].Layers {
+				if l.DiffID != "" || l.Digest == "" {
+					t.Errorf("layer %+v, want a digest and no diffID", l)
+				}
+			}
+		})
 	}
 }

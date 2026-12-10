@@ -6,6 +6,7 @@ package scan
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -194,29 +195,37 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 			if err != nil {
 				return fmt.Errorf("%s: list layers: %w", p.Platform, err)
 			}
-			createdBy, err := history(p)
+			cf, err := p.Image.ConfigFile()
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: read config: %w", p.Platform, err)
 			}
+			createdBy := history(cf)
+			// The config of an OCI artifact such as a Helm chart has no
+			// rootfs.diff_ids: its layers are identified by the blob digest,
+			// which is verified when the layer is read.
+			withDiffIDs := len(cf.RootFS.DiffIDs) > 0
 			plats[pi].results = make([]*layerResult, len(layers))
 			plats[pi].layers = make([]LayerReport, len(layers))
 			for li, l := range layers {
-				diffID, err := l.DiffID()
-				if err != nil {
-					return fmt.Errorf("%s: layer %d diffID: %w", p.Platform, li+1, err)
-				}
 				digest, err := l.Digest()
 				if err != nil {
 					return fmt.Errorf("%s: layer %d digest: %w", p.Platform, li+1, err)
 				}
-				lr := LayerReport{Index: li + 1, DiffID: diffID.String(), Digest: digest.String()}
+				lr := LayerReport{Index: li + 1, Digest: digest.String()}
+				var diffID v1.Hash
+				if withDiffIDs {
+					if diffID, err = l.DiffID(); err != nil {
+						return fmt.Errorf("%s: layer %d diffID: %w", p.Platform, li+1, err)
+					}
+					lr.DiffID = diffID.String()
+				}
 				if li < len(createdBy) {
 					lr.CreatedBy = createdBy[li]
 				}
 				// The key includes the blob digest: the diffID comes from the
 				// image config and is only trusted once the layer was read
 				// and verified against it.
-				key := cacheKey(digest.String(), diffID.String(), version, s.Limits)
+				key := cacheKey(lr.Digest, lr.DiffID, version, s.Limits)
 				res, cached := s.Cache.get(key)
 				if !cached {
 					res, cached = fresh[key]
@@ -227,7 +236,7 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 					}
 					res = &layerResult{}
 					if err := s.walkLayer(gctx, l, diffID, res, jobs); err != nil {
-						return fmt.Errorf("%s: layer %d (%s): %w", p.Platform, li+1, diffID, err)
+						return fmt.Errorf("%s: layer %d (%s): %w", p.Platform, li+1, cmp.Or(lr.DiffID, lr.Digest), err)
 					}
 					fresh[key] = res
 					log.Debug("layer read", "platform", p.Platform, "layer", li+1, "files", res.meta.Files)
@@ -354,9 +363,11 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 // walkLayer reads layer l and queues its files. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
 // that the blob digest is verified, and checks the uncompressed content
-// against diffID from the image config.
+// against diffID from the image config, unless diffID is the zero Hash
+// because the config has none.
 func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res *layerResult, jobs chan<- scanJob) error {
-	if diffID.Algorithm != "sha256" {
+	withDiffID := diffID != v1.Hash{}
+	if withDiffID && diffID.Algorithm != "sha256" {
 		return fmt.Errorf("unsupported diffID algorithm %q", diffID.Algorithm)
 	}
 	rc, err := l.Uncompressed()
@@ -394,7 +405,7 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 	}
 	// Walk read to the end, so go-containerregistry has verified the blob
 	// digest at EOF.
-	if got := hex.EncodeToString(h.Sum(nil)); got != diffID.Hex {
+	if got := hex.EncodeToString(h.Sum(nil)); withDiffID && got != diffID.Hex {
 		return fmt.Errorf("content does not match diffID (got sha256:%s)", got)
 	}
 	res.meta = meta
@@ -448,16 +459,12 @@ func buildPlatformReport(p source.PlatformImage, layers []LayerReport, results [
 }
 
 // history returns the CreatedBy instruction of each non-empty layer.
-func history(p source.PlatformImage) ([]string, error) {
-	cf, err := p.Image.ConfigFile()
-	if err != nil {
-		return nil, fmt.Errorf("%s: read config: %w", p.Platform, err)
-	}
+func history(cf *v1.ConfigFile) []string {
 	var out []string
 	for _, h := range cf.History {
 		if !h.EmptyLayer {
 			out = append(out, h.CreatedBy)
 		}
 	}
-	return out, nil
+	return out
 }
