@@ -910,8 +910,10 @@ Harbor knows vulnerability and SBOM reports only, so meles reports a finding
 as an entry of severity `Critical` (the signature as ID, the file path as
 package; layer, status and sha256 under `vendor_attributes`) and a file that
 was not scanned as an entry of `harborAdapter.skippedSeverity` (`Critical` by
-default). With the project setting *Prevent vulnerable images from running*
-at `Critical`, Harbor refuses to hand out infected images.
+default). The report names the engine and signature version it was made with
+under `vendor_attributes.meles.engine`, also when it is clean. With the
+project setting *Prevent vulnerable images from running* at `Critical`,
+Harbor refuses to hand out infected images.
 
 A Harbor project uses one scanner. To keep the CVE scan, chain Harbor's
 Trivy adapter with `harborAdapter.upstream.url` (e.g.
