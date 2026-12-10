@@ -614,10 +614,12 @@ a vulnerability of severity `Critical` (signature as ID, path as package;
 layer, status and sha256 under `vendor_attributes`) and a skipped file one of
 `--skipped-severity` (`Critical`). The report itself names the engine and
 signature version under `vendor_attributes.meles.engine` (`engine`,
-`signatures`, `raw`), also when it is clean. Harbor's *Prevent vulnerable
-images from running* then refuses infected images at the registry. Harbor
-passes registry credentials with every request; Harbor's internal registry
-address (`harbor-core:80`) is completed with `--harbor-namespace`.
+`signatures`, `raw`), also when it is clean. Harbor stores only the entries
+and drops this field; it is for clients that read the adapter's reports
+directly. Harbor's *Prevent vulnerable images from running* then refuses
+infected images at the registry. Harbor passes registry credentials with
+every request; Harbor's internal registry address (`harbor-core:80`) is
+completed with `--harbor-namespace`.
 
 A Harbor project uses one scanner, so the adapter can chain another adapter
 (`--upstream-url`, e.g. Trivy): every scan goes to both, the reports are
