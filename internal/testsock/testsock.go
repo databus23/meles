@@ -12,10 +12,10 @@ import (
 // in it, the path can exceed the 104 bytes macOS allows for a socket address.
 func Path(t testing.TB) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "sock")
+	dir, err := os.MkdirTemp("", "meles-sock-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	return filepath.Join(dir, "clamd.sock")
+	return filepath.Join(dir, "test.sock")
 }
