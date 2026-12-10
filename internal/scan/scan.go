@@ -298,11 +298,11 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 	return rep, nil
 }
 
-// byteCount counts the bytes written to it.
-type byteCount int64
+// byteCounter counts the bytes written to it.
+type byteCounter int64
 
-func (c *byteCount) Write(p []byte) (int, error) {
-	*c += byteCount(len(p))
+func (c *byteCounter) Write(p []byte) (int, error) {
+	*c += byteCounter(len(p))
 	return len(p), nil
 }
 
@@ -320,7 +320,7 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	// read: the size of a layer that is no archive is not known before.
 	var r io.Reader
 	streamHash := sha256.New()
-	var streamed byteCount
+	var streamed byteCounter
 	if j.stream != nil {
 		r = io.TeeReader(j.stream, io.MultiWriter(streamHash, &streamed))
 	} else {
@@ -347,19 +347,21 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	er := &errReader{r: r}
 	r = er
 	sig, err := (*sess).Scan(ctx, r)
-	if errors.Is(er.err, extract.ErrMaxFileSize) {
-		// The content of a layer that is no archive is over MaxFileSize;
-		// extract.Blob reports it as skipped. The stream was cut off, so
-		// the next file gets a new session.
+	cutOff := errors.Is(er.err, extract.ErrMaxFileSize)
+	tooLarge := errors.Is(err, engine.ErrTooLarge)
+	if cutOff || tooLarge {
+		// The stream was cut off, or the engine refused it and dropped the
+		// session: the next file gets a new one.
 		(*sess).Close()
 		*sess = nil
+	}
+	if cutOff {
+		// The content of a layer that is no archive is over MaxFileSize;
+		// extract.Blob reports it as skipped.
 		return nil
 	}
-	if errors.Is(err, engine.ErrTooLarge) {
-		// Not scanned, like a file above MaxFileSize. The engine dropped
-		// the session; the next file gets a new one.
-		(*sess).Close()
-		*sess = nil
+	if tooLarge {
+		// Not scanned, like a file above MaxFileSize.
 		h, err := sum()
 		if errors.Is(err, extract.ErrMaxFileSize) {
 			// Reported by extract.Blob, as above.

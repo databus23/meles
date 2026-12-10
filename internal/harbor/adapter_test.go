@@ -43,8 +43,7 @@ func newEnv(t *testing.T, configure func(*Config)) *env {
 	}
 	t.Cleanup(reg.Close)
 	// An OCI artifact that is no image: an attestation without diffIDs.
-	attestation, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
-		[]testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: []byte(testimage.EICAR())}})
+	attestation, err := testimage.Attestation(testimage.EICAR())
 	if err != nil {
 		t.Fatal(err)
 	}

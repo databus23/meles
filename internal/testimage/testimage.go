@@ -256,6 +256,16 @@ func BuildArtifact(configType types.MediaType, config []byte, layers []ArtifactL
 	return partial.CompressedToImage(a)
 }
 
+// Attestation creates an OCI artifact shaped like a BuildKit attestation:
+// the empty config and one in-toto layer per content, none a tar archive.
+func Attestation(contents ...string) (v1.Image, error) {
+	var layers []ArtifactLayer
+	for _, c := range contents {
+		layers = append(layers, ArtifactLayer{MediaType: "application/vnd.in-toto+json", Content: []byte(c)})
+	}
+	return BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`), layers)
+}
+
 type artifact struct {
 	config, manifest []byte
 	layers           map[v1.Hash]v1.Layer

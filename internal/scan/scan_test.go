@@ -511,13 +511,14 @@ func TestScanBlobLimits(t *testing.T) {
 	small := strings.Repeat("a", 200) + testimage.EICAR()
 	big := strings.Repeat("a", 2*bufferLimit) + testimage.EICAR()
 	tests := []struct {
-		name          string
-		content       string
-		limits        extract.Limits
-		engine        *fake.Engine
-		want          []string
-		wantSignature string
-		wantErr       error
+		name    string
+		content string
+		limits  extract.Limits
+		engine  *fake.Engine
+		want    []string
+		// wantSkipped is the signature of the one skipped file, if any.
+		wantSkipped string
+		wantErr     error
 	}{
 		{"in memory within max file size", small, extract.Limits{MaxFileSize: 1000}, &fake.Engine{}, []string{"/(layer content) present"}, "", nil},
 		{"in memory over max file size", small, extract.Limits{MaxFileSize: 100}, &fake.Engine{}, nil, extract.SigMaxFileSize, nil},
@@ -531,8 +532,7 @@ func TestScanBlobLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
-				[]testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: []byte(tt.content)}})
+			img, err := testimage.Attestation(tt.content)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -563,7 +563,7 @@ func TestScanBlobLimits(t *testing.T) {
 				}
 			}
 			skipped := rep.Skipped()
-			if tt.wantSignature == "" {
+			if tt.wantSkipped == "" {
 				if len(skipped) != 0 || !rep.Complete {
 					t.Errorf("skipped = %+v, complete = %v", skipped, rep.Complete)
 				}
@@ -573,7 +573,7 @@ func TestScanBlobLimits(t *testing.T) {
 				t.Fatalf("skipped = %+v, complete = %v, want one skipped file", skipped, rep.Complete)
 			}
 			sk := skipped[0]
-			if sk.Path != extract.BlobPath || sk.Signature != tt.wantSignature || sk.Size != int64(len(tt.content)) || sk.SHA256 != hex.EncodeToString(sum[:]) {
+			if sk.Path != extract.BlobPath || sk.Signature != tt.wantSkipped || sk.Size != int64(len(tt.content)) || sk.SHA256 != hex.EncodeToString(sum[:]) {
 				t.Errorf("skipped %+v", sk)
 			}
 		})

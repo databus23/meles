@@ -76,10 +76,7 @@ func TestRealClamdAttestation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`), []testimage.ArtifactLayer{
-		{MediaType: "application/vnd.in-toto+json", Content: []byte(`{"_type":"https://in-toto.io/Statement/v1"}`)},
-		{MediaType: "application/vnd.in-toto+json", Content: []byte(testimage.EICAR())},
-	})
+	img, err := testimage.Attestation(`{"_type":"https://in-toto.io/Statement/v1"}`, testimage.EICAR())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +104,7 @@ func TestRealClamdBlobOverMaxFileSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`), []testimage.ArtifactLayer{
-		{MediaType: "application/vnd.in-toto+json", Content: []byte(strings.Repeat("meles", bufferLimit))},
-		{MediaType: "application/vnd.in-toto+json", Content: []byte(testimage.EICAR())},
-	})
+	img, err := testimage.Attestation(strings.Repeat("meles", bufferLimit), testimage.EICAR())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,7 +119,7 @@ type Layer struct {
 func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 	cr := &countingReader{r: r}
 	tr := tar.NewReader(cr)
-	l := &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}}
+	l := newLayer()
 	// expanded counts the declared size of all files. It can exceed the bytes
 	// read: sparse files expand to far more than the layer holds.
 	var expanded int64
@@ -194,7 +194,7 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", p, err)
 			}
-			l.Skipped = append(l.Skipped, Skipped{Path: p, Size: h.Size, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: sum})
+			l.Skipped = append(l.Skipped, skippedMaxFileSize(p, h.Size, lim, sum))
 			continue
 		}
 		if err := fn(File{Path: p, Size: h.Size, Content: tr}); err != nil {
@@ -202,6 +202,16 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 		}
 		l.Files++
 	}
+}
+
+// newLayer returns an empty Layer.
+func newLayer() *Layer {
+	return &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}}
+}
+
+// skippedMaxFileSize is a file at p that is larger than lim.MaxFileSize.
+func skippedMaxFileSize(p string, size int64, lim Limits, sum string) Skipped {
+	return Skipped{Path: p, Size: size, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: sum}
 }
 
 // Blob reads the uncompressed layer r that is no archive, such as an in-toto
@@ -230,9 +240,10 @@ func Blob(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 	}
 	// BlobPath is no entry: it must not hide the content of another
 	// layer that is no archive.
-	l := &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}, Bytes: b.n}
+	l := newLayer()
+	l.Bytes = b.n
 	if tooLarge {
-		l.Skipped = append(l.Skipped, Skipped{Path: BlobPath, Size: b.n, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: hex.EncodeToString(b.h.Sum(nil))})
+		l.Skipped = append(l.Skipped, skippedMaxFileSize(BlobPath, b.n, lim, hex.EncodeToString(b.h.Sum(nil))))
 	} else {
 		l.Files = 1
 	}
