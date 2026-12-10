@@ -296,7 +296,16 @@ func TestAdapterChainsUpstream(t *testing.T) {
 		t.Errorf("merged report: %d %s", status, out)
 	}
 	// Both scanners' report attributes survive the merge.
-	if !strings.Contains(out, `"vendor_attributes":{"meles":{"engine":{"engine":"fake","signatures":"1","raw":"fake/1"}},"trivy":"db 2"}`) {
+	var attrs struct {
+		VendorAttributes struct {
+			Meles struct {
+				Engine engine.Version `json:"engine"`
+			} `json:"meles"`
+			Trivy string `json:"trivy"`
+		} `json:"vendor_attributes"`
+	}
+	json.Unmarshal([]byte(out), &attrs)
+	if a := attrs.VendorAttributes; a.Meles.Engine != (engine.Version{Engine: "fake", Signatures: "1", Raw: "fake/1"}) || a.Trivy != "db 2" {
 		t.Errorf("merged report attributes: %s", out)
 	}
 	if p := got.Load(); p == nil || *p != body {
