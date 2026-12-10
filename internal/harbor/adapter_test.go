@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/movray/meles/internal/engine"
 	"github.com/movray/meles/internal/engine/fake"
 	"github.com/movray/meles/internal/extract"
 	"github.com/movray/meles/internal/ignore"
@@ -185,6 +186,31 @@ func TestAdapter(t *testing.T) {
 	}
 	if resp, _ := e.do("GET", "/api/v1/scan/x/report", mimeSBOMReport, "", true); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown SBOM request: %d", resp.StatusCode)
+	}
+}
+
+// Every report names the engine and signature database it was made with,
+// clean or not, for audits of what a verdict was based on.
+func TestAdapterReportsEngine(t *testing.T) {
+	e := newEnv(t, nil)
+	e.engine.SetSignatures("27450")
+	for _, image := range []string{"clean", "eicar-whiteout"} {
+		t.Run(image, func(t *testing.T) {
+			_, out := e.scan(e.scanRequest(image, "robot$scanner", "pw"))
+			var r struct {
+				VendorAttributes struct {
+					Meles struct {
+						Engine engine.Version `json:"engine"`
+					} `json:"meles"`
+				} `json:"vendor_attributes"`
+			}
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatalf("report %s: %v", out, err)
+			}
+			if want := (engine.Version{Engine: "fake", Signatures: "27450", Raw: "fake/27450"}); r.VendorAttributes.Meles.Engine != want {
+				t.Errorf("engine = %+v, want %+v in %s", r.VendorAttributes.Meles.Engine, want, out)
+			}
+		})
 	}
 }
 
