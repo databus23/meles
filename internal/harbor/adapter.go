@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -356,10 +357,11 @@ func (a *Adapter) scan(ctx context.Context, j *job) (*VulnerabilityReport, error
 // were not scanned into entries of SkippedSeverity.
 func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport {
 	out := &VulnerabilityReport{
-		GeneratedAt:     rep.FinishedAt,
-		Artifact:        art,
-		Scanner:         Scanner{Name: "meles", Vendor: "meles", Version: a.cfg.Version},
-		Vulnerabilities: []Vulnerability{},
+		GeneratedAt:      rep.FinishedAt,
+		Artifact:         art,
+		Scanner:          Scanner{Name: "meles", Vendor: "meles", Version: a.cfg.Version},
+		Vulnerabilities:  []Vulnerability{},
+		VendorAttributes: map[string]any{"meles": map[string]any{"engine": rep.Engine}},
 	}
 	engine := strings.TrimSpace(rep.Engine.Engine + " signatures " + rep.Engine.Signatures)
 	for _, f := range rep.ActiveFindings() {
@@ -395,11 +397,16 @@ func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport 
 	return out
 }
 
-// merge adds meles' entries to the upstream's report.
+// merge adds meles' entries and report attributes to the upstream's report.
 func merge(up, mel *VulnerabilityReport) *VulnerabilityReport {
 	out := *up
 	out.Vulnerabilities = append(slices.Clone(up.Vulnerabilities), mel.Vulnerabilities...)
 	out.Scanner = Scanner{Name: "meles + " + up.Scanner.Name, Vendor: "meles, " + up.Scanner.Vendor, Version: mel.Scanner.Version + ", " + up.Scanner.Version}
+	out.VendorAttributes = maps.Clone(up.VendorAttributes)
+	if out.VendorAttributes == nil {
+		out.VendorAttributes = map[string]any{}
+	}
+	out.VendorAttributes["meles"] = mel.VendorAttributes["meles"]
 	if severityRank(up.Severity) > severityRank(mel.Severity) {
 		out.Severity = up.Severity
 	} else {

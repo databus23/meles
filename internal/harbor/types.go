@@ -98,6 +98,9 @@ type VulnerabilityReport struct {
 	Scanner         Scanner         `json:"scanner"`
 	Severity        string          `json:"severity"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities"`
+	// VendorAttributes holds facts about the whole scan. meles' own, such as
+	// the engine and signature version, are under the key "meles".
+	VendorAttributes map[string]any `json:"vendor_attributes,omitempty"`
 }
 
 // Vulnerability is one entry of a report: a CVE from an upstream scanner,

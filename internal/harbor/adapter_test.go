@@ -15,6 +15,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/movray/meles/internal/engine"
 	"github.com/movray/meles/internal/engine/fake"
 	"github.com/movray/meles/internal/extract"
 	"github.com/movray/meles/internal/ignore"
@@ -188,6 +189,31 @@ func TestAdapter(t *testing.T) {
 	}
 }
 
+// Every report names the engine and signature database it was made with,
+// clean or not, for audits of what a verdict was based on.
+func TestAdapterReportsEngine(t *testing.T) {
+	e := newEnv(t, nil)
+	e.engine.SetSignatures("27450")
+	for _, image := range []string{"clean", "eicar-whiteout"} {
+		t.Run(image, func(t *testing.T) {
+			_, out := e.scan(e.scanRequest(image, "robot$scanner", "pw"))
+			var r struct {
+				VendorAttributes struct {
+					Meles struct {
+						Engine engine.Version `json:"engine"`
+					} `json:"meles"`
+				} `json:"vendor_attributes"`
+			}
+			if err := json.Unmarshal([]byte(out), &r); err != nil {
+				t.Fatalf("report %s: %v", out, err)
+			}
+			if want := (engine.Version{Engine: "fake", Signatures: "27450", Raw: "fake/27450"}); r.VendorAttributes.Meles.Engine != want {
+				t.Errorf("engine = %+v, want %+v in %s", r.VendorAttributes.Meles.Engine, want, out)
+			}
+		})
+	}
+}
+
 // Files that were not scanned count like a finding by default; an ignore
 // rule takes them out.
 func TestAdapterSkippedAndIgnored(t *testing.T) {
@@ -249,7 +275,8 @@ func TestAdapterChainsUpstream(t *testing.T) {
 				return
 			}
 			json.NewEncoder(w).Encode(VulnerabilityReport{Scanner: Scanner{Name: "Trivy", Vendor: "Aqua Security", Version: "0.60"}, Severity: "High",
-				Vulnerabilities: []Vulnerability{{ID: "CVE-2026-0001", Package: "openssl", Version: "3.0.1", FixVersion: "3.0.2", Severity: "High"}}})
+				Vulnerabilities:  []Vulnerability{{ID: "CVE-2026-0001", Package: "openssl", Version: "3.0.1", FixVersion: "3.0.2", Severity: "High"}},
+				VendorAttributes: map[string]any{"trivy": "db 2"}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -267,6 +294,19 @@ func TestAdapterChainsUpstream(t *testing.T) {
 	r := report(t, out)
 	if status != http.StatusOK || r.Severity != "Critical" || len(r.Vulnerabilities) != 2 || r.Vulnerabilities[0].ID != "CVE-2026-0001" || r.Vulnerabilities[1].ID != "Eicar-Test-Signature" {
 		t.Errorf("merged report: %d %s", status, out)
+	}
+	// Both scanners' report attributes survive the merge.
+	var attrs struct {
+		VendorAttributes struct {
+			Meles struct {
+				Engine engine.Version `json:"engine"`
+			} `json:"meles"`
+			Trivy string `json:"trivy"`
+		} `json:"vendor_attributes"`
+	}
+	json.Unmarshal([]byte(out), &attrs)
+	if a := attrs.VendorAttributes; a.Meles.Engine != (engine.Version{Engine: "fake", Signatures: "1", Raw: "fake/1"}) || a.Trivy != "db 2" {
+		t.Errorf("merged report attributes: %s", out)
 	}
 	if p := got.Load(); p == nil || *p != body {
 		t.Errorf("upstream got %v, want Harbor's request unchanged", p)
