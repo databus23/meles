@@ -22,6 +22,9 @@ type Engine struct {
 	Err error
 	// MaxSize, if set, rejects larger streams like clamd's StreamMaxLength.
 	MaxSize int
+	// Refuse, if set, rejects streams containing it the same way, so that
+	// one file is refused and not every file.
+	Refuse []byte
 	// Hold, if set, makes scans of streams containing it wait until Release
 	// is closed, like a long scan.
 	Hold    []byte
@@ -84,7 +87,7 @@ func (s session) Scan(ctx context.Context, r io.Reader) (string, error) {
 			return "", ctx.Err()
 		}
 	}
-	if maxSize > 0 && len(b) > maxSize {
+	if maxSize > 0 && len(b) > maxSize || len(s.e.Refuse) > 0 && bytes.Contains(b, s.e.Refuse) {
 		return "", fmt.Errorf("fake: size limit exceeded: %w", engine.ErrTooLarge)
 	}
 	if bytes.Contains(b, []byte(testimage.EICAR())) {

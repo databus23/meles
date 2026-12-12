@@ -269,7 +269,9 @@ func TestOperator(t *testing.T) {
 // without a rescan, keeps the skipped file marked, and is incomplete again
 // once the rule is gone. Invalid rules are reported in the status.
 func TestIgnoreRules(t *testing.T) {
-	e := setup(t, func(e *env) { e.engine.MaxSize = 1 }) // every file is skipped
+	// /etc/hello.txt is skipped. Its newline never appears in the JSON of
+	// the config, which is scanned.
+	e := setup(t, func(e *env) { e.engine.Refuse = []byte("hello\n") })
 	ns := "shop"
 	e.create(t, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})
 	e.runPod(t, ns, "app", nil, e.imageID(t, "clean"))

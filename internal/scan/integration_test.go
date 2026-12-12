@@ -95,6 +95,34 @@ func TestRealClamdAttestation(t *testing.T) {
 	}
 }
 
+// TestRealClamdConfig scans an OCI artifact without layers whose config is
+// no JSON: the config is all there is to scan.
+func TestRealClamdConfig(t *testing.T) {
+	c := realClamd(t)
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	img, err := testimage.BuildArtifact("application/vnd.example.config", []byte(testimage.EICAR()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Push("artifact", img); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 1, Source: source.Options{Insecure: true}}
+	rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != extract.ConfigPath || f[0].Layer != 0 || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+		t.Errorf("findings = %+v, complete = %v", f, rep.Complete)
+	}
+}
+
 // TestRealClamdBlobOverMaxFileSize cuts off the stream of a layer that is
 // no tar archive at the max file size: the next layer is still scanned.
 func TestRealClamdBlobOverMaxFileSize(t *testing.T) {

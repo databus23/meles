@@ -168,7 +168,7 @@ func (b *sarifBuilder) add(r *scan.Report) {
 	repo := Repository(r.Ref)
 	for _, f := range r.Findings() {
 		idx := b.rule(f.Signature, f.Rule, false)
-		msg := fmt.Sprintf("%s detected %s in %s (%s, layer %d).", engineName(r), f.Signature, f.Path, f.Platform, f.Layer)
+		msg := fmt.Sprintf("%s detected %s in %s (%s, %s).", engineName(r), f.Signature, f.Path, f.Platform, scan.LayerName(f.Layer))
 		if f.Status != scan.StatusPresent {
 			msg += fmt.Sprintf(" The file was %s in layer %d but is still shipped with the image.", f.Status, f.HiddenByLayer)
 		}
@@ -193,7 +193,7 @@ func (b *sarifBuilder) add(r *scan.Report) {
 	}
 	for _, s := range r.Skipped() {
 		idx := b.rule(s.Signature, nil, true)
-		msg := fmt.Sprintf("%s (%s, layer %d) was not scanned: %s. The scan is incomplete.", s.Path, s.Platform, s.Layer, s.Reason)
+		msg := fmt.Sprintf("%s (%s, %s) was not scanned: %s. The scan is incomplete.", s.Path, s.Platform, scan.LayerName(s.Layer), s.Reason)
 		props := map[string]any{
 			"image": r.Ref, "digest": r.Digest, "platform": s.Platform, "layer": s.Layer, "size": s.Size,
 		}

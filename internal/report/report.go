@@ -84,7 +84,7 @@ func Table(w io.Writer, r *scan.Report) error {
 		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "PLATFORM\tLAYER\tPATH\tSIGNATURE\tSTATUS\tCREATED BY")
 		for _, f := range fs {
-			fmt.Fprintf(tw, "%s\t%d (%s)\t%s\t%s\t%s\t%s\n", safe(f.Platform), f.Layer, short(f.DiffID), safe(f.Path), safe(f.Signature), Status(f), safe(truncate(f.CreatedBy, 60)))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", safe(f.Platform), layerColumn(f.Layer, f.DiffID), safe(f.Path), safe(f.Signature), Status(f), safe(truncate(f.CreatedBy, 60)))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -96,7 +96,7 @@ func Table(w io.Writer, r *scan.Report) error {
 		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "PLATFORM\tLAYER\tPATH\tSIZE\tREASON")
 		for _, s := range sk {
-			fmt.Fprintf(tw, "%s\t%d\t%s\t%d\t%s\n", safe(s.Platform), s.Layer, safe(s.Path), s.Size, safe(s.Reason))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", safe(s.Platform), layerColumn(s.Layer, ""), safe(s.Path), s.Size, safe(s.Reason))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -217,4 +217,16 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string([]rune(s)[:n-1]) + "…"
+}
+
+// layerColumn is the LAYER column of the table: the index and, if there is
+// one, the short diffID, or "config" for the config.
+func layerColumn(layer int, diffID string) string {
+	switch {
+	case layer == 0:
+		return "config"
+	case diffID == "":
+		return strconv.Itoa(layer)
+	}
+	return fmt.Sprintf("%d (%s)", layer, short(diffID))
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 // PlatformFilter selects the platforms of a multi-arch image. The zero
@@ -344,8 +345,17 @@ func collectImage(ref string, pi v1.Image, digest string, pf PlatformFilter) ([]
 	return []PlatformImage{{Platform: p.String(), Digest: digest, Image: pi}}, nil
 }
 
-// configPlatform reads the platform of an image from its config.
+// configPlatform reads the platform of an image from its config. The config
+// of an OCI artifact, such as a Helm chart, is not parsed: it may be no
+// JSON at all. Such an artifact has no platform.
 func configPlatform(img v1.Image) (*v1.Platform, error) {
+	m, err := img.Manifest()
+	if err != nil {
+		return nil, fmt.Errorf("read manifest: %w", err)
+	}
+	if mt := m.Config.MediaType; mt != "" && mt != types.OCIConfigJSON && mt != types.DockerConfigJSON {
+		return &v1.Platform{}, nil
+	}
 	cf, err := img.ConfigFile()
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)

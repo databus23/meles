@@ -104,6 +104,13 @@ func (s *Server) funcs() template.FuncMap {
 		"dur":   formatDuration,
 		"since": func(t time.Time) time.Duration { return time.Since(t) },
 		"short": shortDigest,
+		// layer names a layer index, 0 being the config.
+		"layer": func(n int) string {
+			if n == 0 {
+				return "config"
+			}
+			return strconv.Itoa(n)
+		},
 		"findingStatus": func(f scan.Finding) string {
 			return report.Status(f)
 		},

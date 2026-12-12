@@ -365,7 +365,7 @@ func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport 
 	}
 	engine := strings.TrimSpace(rep.Engine.Engine + " signatures " + rep.Engine.Signatures)
 	for _, f := range rep.ActiveFindings() {
-		where := fmt.Sprintf("layer %d", f.Layer)
+		where := scan.LayerName(f.Layer)
 		desc := fmt.Sprintf("Malware: %s detected %s in %s (%s).", engine, f.Signature, f.Path, where)
 		if f.Status != scan.StatusPresent {
 			desc += fmt.Sprintf(" The file was %s in layer %d but is still shipped with the image and can be restored from layer %d.", f.Status, f.HiddenByLayer, f.Layer)
@@ -390,7 +390,7 @@ func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport 
 	}
 	for _, s := range rep.ActiveSkipped() {
 		out.Vulnerabilities = append(out.Vulnerabilities, Vulnerability{
-			ID: s.Signature, Package: s.Path, Version: fmt.Sprintf("layer %d", s.Layer), Severity: a.cfg.SkippedSeverity,
+			ID: s.Signature, Package: s.Path, Version: scan.LayerName(s.Layer), Severity: a.cfg.SkippedSeverity,
 			Description: fmt.Sprintf("Not scanned for malware: %s (%d bytes). The image is not fully checked; ignore known harmless cases with a meles ignore rule.", s.Reason, s.Size),
 			VendorAttributes: map[string]any{
 				"meles": map[string]any{"kind": "skipped", "platform": s.Platform, "layer": s.Layer, "sha256": s.SHA256, "reason": s.Reason},

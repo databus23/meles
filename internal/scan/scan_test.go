@@ -249,7 +249,7 @@ func TestScanStreamsLargeFiles(t *testing.T) {
 			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
 				t.Errorf("findings = %v, want %v", got, tt.want)
 			}
-			if n := len(rep.Skipped()); n != tt.wantSkipped || rep.Complete != (n == 0) || rep.Platforms[0].Files != 4 {
+			if n := len(rep.Skipped()); n != tt.wantSkipped || rep.Complete != (n == 0) || rep.Platforms[0].Files != 5 { // 4 files and the config
 				t.Errorf("skipped = %v, complete = %v, files = %d", rep.Skipped(), rep.Complete, rep.Platforms[0].Files)
 			}
 			// Flagged and skipped files carry the hash of their full
@@ -593,5 +593,134 @@ func TestScanBlobLimits(t *testing.T) {
 				t.Errorf("skipped %+v", sk)
 			}
 		})
+	}
+}
+
+// The config of an artifact may hold anything: it is scanned as one file,
+// and parsed only if it is an image config.
+func TestScanConfig(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	eicar := testimage.EICAR()
+	clean := []testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: []byte(`{}`)}}
+	// EICAR holds a backslash, so it never appears as such in JSON: an
+	// image config is checked to be scanned, not to be flagged.
+	imageConfig, err := json.Marshal(v1.ConfigFile{OS: "linux", Architecture: "amd64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigConfig := strings.Repeat("x", 2<<10)
+
+	tests := []struct {
+		name         string
+		configType   types.MediaType
+		config       string
+		layers       []testimage.ArtifactLayer
+		maxFileSize  int64
+		want         []string
+		wantSkipped  []string
+		wantPlatform string
+		wantErr      string
+	}{
+		// Without layers, the config is all there is to scan.
+		{"artifact without layers", "application/vnd.example.config", eicar, nil, 0,
+			[]string{"/(config) present"}, nil, "", ""},
+		// Such a config is not parsed: it need not be JSON.
+		{"config that is no json", "application/vnd.example.config", eicar, clean, 0,
+			[]string{"/(config) present"}, nil, "", ""},
+		{"clean config that is no json", "application/vnd.example.config", "not json", clean, 0,
+			nil, nil, "", ""},
+		{"image config", "application/vnd.oci.image.config.v1+json", string(imageConfig), nil, 0,
+			nil, nil, "linux/amd64", ""},
+		// An image config is parsed: if it is no JSON, the scan fails.
+		{"image config that is no json", "application/vnd.oci.image.config.v1+json", eicar, clean, 0,
+			nil, nil, "", "config"},
+		// A config over the maximum file size is skipped without reading it.
+		{"config over max file size", "application/vnd.example.config", bigConfig, clean, 1 << 10,
+			nil, []string{"/(config)"}, "", ""},
+		{"image config over max file size", "application/vnd.oci.image.config.v1+json", `{"os":"linux","x":"` + bigConfig + `"}`, clean, 1 << 10,
+			nil, nil, "", "larger than max file size"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := testimage.BuildArtifact(tt.configType, []byte(tt.config), tt.layers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Push("artifact", img); err != nil {
+				t.Fatal(err)
+			}
+			s := newScanner(&fake.Engine{}, nil)
+			s.Limits.MaxFileSize = tt.maxFileSize
+			rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("findings = %v, want %v", got, tt.want)
+			}
+			for _, f := range rep.Findings() {
+				if f.Layer != 0 || f.SHA256 == "" {
+					t.Errorf("finding %+v, want layer 0 and a sha256", f)
+				}
+			}
+			var skipped []string
+			for _, sk := range rep.Skipped() {
+				if sk.Layer != 0 || sk.SHA256 == "" {
+					t.Errorf("skipped %+v, want layer 0 and a sha256", sk)
+				}
+				skipped = append(skipped, sk.Path)
+			}
+			if fmt.Sprint(skipped) != fmt.Sprint(tt.wantSkipped) || rep.Complete != (len(skipped) == 0) {
+				t.Errorf("skipped = %v, complete = %v, want %v", skipped, rep.Complete, tt.wantSkipped)
+			}
+			p := rep.Platforms[0]
+			if wantFiles := 1 - len(skipped); p.Config.Files != wantFiles {
+				t.Errorf("config files = %d, want %d", p.Config.Files, wantFiles)
+			}
+			if p.Platform != tt.wantPlatform || p.Config.MediaType != string(tt.configType) || p.Config.Digest == "" {
+				t.Errorf("platform %q, config %+v", p.Platform, p.Config)
+			}
+		})
+	}
+}
+
+// The result for a config is cached like that of a layer.
+func TestScanConfigCache(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	img, err := testimage.BuildArtifact("application/vnd.example.config", []byte(testimage.EICAR()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Push("artifact", img); err != nil {
+		t.Fatal(err)
+	}
+	e := &fake.Engine{}
+	s := newScanner(e, NewCache(100))
+	for i, wantCached := range []bool{false, true} {
+		rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findings(rep); fmt.Sprint(got) != "[/(config) present]" || rep.Platforms[0].Config.Cached != wantCached {
+			t.Errorf("scan %d: findings = %v, config %+v", i+1, got, rep.Platforms[0].Config)
+		}
+	}
+	if n := e.Scans.Load(); n != 1 {
+		t.Errorf("engine scanned %d streams, want 1", n)
 	}
 }

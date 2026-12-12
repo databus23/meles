@@ -73,6 +73,10 @@ const TrailingDataPath = "/(data after the end of the archive)"
 // no path of its own.
 const BlobPath = "/(layer content)"
 
+// ConfigPath stands for the config blob of an image or artifact, which
+// belongs to no layer.
+const ConfigPath = "/(config)"
+
 // Skipped is a file that was not scanned.
 type Skipped struct {
 	Path   string `json:"path"`
@@ -234,13 +238,14 @@ func StartsWithTar(r *bufio.Reader) bool {
 }
 
 // Blob reads the uncompressed layer r that is no archive, such as an in-toto
-// attestation, and passes its whole content to fn as one file at BlobPath.
+// attestation or a config blob, and passes its whole content to fn as one
+// file at path, such as BlobPath or ConfigPath.
 // Its size is only known once read: reading File.Content fails with
 // ErrMaxFileSize beyond lim.MaxFileSize, and Blob then reports the content
 // as skipped. Like Walk, Blob reads r to the end.
-func Blob(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
+func Blob(r io.Reader, path string, lim Limits, fn func(File) error) (*Layer, error) {
 	b := &blobReader{r: r, h: sha256.New(), lim: lim}
-	err := fn(File{Path: BlobPath, Size: -1, Content: b})
+	err := fn(File{Path: path, Size: -1, Content: b})
 	if errors.Is(b.err, ErrLimitExceeded) {
 		return nil, b.err
 	}
@@ -257,12 +262,12 @@ func Blob(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 		}
 		return nil, fmt.Errorf("read: %w", err)
 	}
-	// BlobPath is no entry: it must not hide the content of another
-	// layer that is no archive.
+	// path is no entry: it must not hide the content of another layer
+	// that is no archive.
 	l := newLayer()
 	l.Bytes = b.n
 	if tooLarge {
-		l.Skipped = append(l.Skipped, skippedMaxFileSize(BlobPath, b.n, lim, hex.EncodeToString(b.h.Sum(nil))))
+		l.Skipped = append(l.Skipped, skippedMaxFileSize(path, b.n, lim, hex.EncodeToString(b.h.Sum(nil))))
 	} else {
 		l.Files = 1
 	}

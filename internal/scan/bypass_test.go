@@ -218,8 +218,9 @@ func TestEngineLimitIsSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.Infected() || rep.Complete || len(rep.Skipped()) != 1 {
-		t.Errorf("Infected = %v, Complete = %v, skipped = %v; want 1 skipped file and no finding", rep.Infected(), rep.Complete, rep.Skipped())
+	// The file and the config.
+	if rep.Infected() || rep.Complete || len(rep.Skipped()) != 2 {
+		t.Errorf("Infected = %v, Complete = %v, skipped = %v; want 2 skipped files and no finding", rep.Infected(), rep.Complete, rep.Skipped())
 	}
 }
 

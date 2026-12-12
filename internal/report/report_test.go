@@ -123,3 +123,33 @@ func TestTableRuleAuthors(t *testing.T) {
 		t.Errorf("rule author missing or repeated:\n%s", out)
 	}
 }
+
+// A finding in the config belongs to no layer: the table says "config".
+func TestTableConfigFinding(t *testing.T) {
+	rep := &scan.Report{
+		Ref: "example.com/chart:1",
+		Platforms: []scan.PlatformReport{{
+			Findings: []scan.Finding{
+				{Platform: "linux/amd64", Path: extract.ConfigPath, Signature: "Eicar-Test-Signature", Status: scan.StatusPresent},
+				{Layer: 1, Path: extract.BlobPath, Signature: "Eicar-Test-Signature", Status: scan.StatusPresent},
+				{Layer: 2, DiffID: "sha256:0123456789abcdef", Path: "/x", Signature: "Eicar-Test-Signature", Status: scan.StatusPresent},
+			},
+		}},
+	}
+	var buf bytes.Buffer
+	if err := Table(&buf, rep); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"linux/amd64 config /(config)", "1       /(layer content)", "2 (0123456789ab)  /x"} {
+		if !strings.Contains(strings.Join(strings.Fields(buf.String()), " "), strings.Join(strings.Fields(want), " ")) {
+			t.Errorf("want %q in:\n%s", want, buf.String())
+		}
+	}
+	var sarif bytes.Buffer
+	if err := SARIF(&sarif, []*scan.Report{rep}, Invocation{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sarif.String(), "in /(config) (linux/amd64, config).") {
+		t.Errorf("SARIF message does not name the config:\n%s", sarif.String())
+	}
+}

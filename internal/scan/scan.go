@@ -186,6 +186,8 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 	type platformLayers struct {
 		results []*layerResult
 		layers  []LayerReport
+		config  *layerResult
+		cfgRep  ConfigReport
 	}
 	plats := make([]platformLayers, len(img.Platforms))
 	fresh := map[string]*layerResult{} // layers scanned by this run, by cache key
@@ -197,10 +199,11 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 			if err != nil {
 				return fmt.Errorf("%s: list layers: %w", p.Platform, err)
 			}
-			cf, err := p.Image.ConfigFile()
+			cf, cfgRep, cfgRes, err := s.scanConfig(gctx, p.Image, version, fresh, jobs)
 			if err != nil {
-				return fmt.Errorf("%s: read config: %w", p.Platform, err)
+				return fmt.Errorf("%s: config: %w", p.Platform, err)
 			}
+			plats[pi].config, plats[pi].cfgRep = cfgRes, cfgRep
 			createdBy := history(cf)
 			// The config of an OCI artifact such as a Helm chart has no
 			// rootfs.diff_ids: its layers are identified by the blob digest,
@@ -293,7 +296,7 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 	}
 
 	for pi, p := range img.Platforms {
-		rep.Platforms = append(rep.Platforms, buildPlatformReport(p, plats[pi].layers, plats[pi].results))
+		rep.Platforms = append(rep.Platforms, buildPlatformReport(p, plats[pi].cfgRep, plats[pi].config, plats[pi].layers, plats[pi].results))
 	}
 	rep.Complete = len(rep.Skipped()) == 0
 	rep.FinishedAt = time.Now()
@@ -400,6 +403,89 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	return nil
 }
 
+// scanConfig queues the config blob of img as one file at
+// extract.ConfigPath, unless a result for it is cached, and parses it if
+// it is an image config. The config of an OCI artifact may hold anything,
+// so it is scanned but not parsed: it then has no history and no diffIDs.
+func (s *Scanner) scanConfig(ctx context.Context, img v1.Image, version engine.Version, fresh map[string]*layerResult, jobs chan<- scanJob) (*v1.ConfigFile, ConfigReport, *layerResult, error) {
+	m, err := img.Manifest()
+	if err != nil {
+		return nil, ConfigReport{}, nil, fmt.Errorf("read manifest: %w", err)
+	}
+	desc := m.Config
+	rep := ConfigReport{Digest: desc.Digest.String(), MediaType: string(desc.MediaType)}
+	if desc.Digest.Algorithm != "sha256" {
+		return nil, rep, nil, fmt.Errorf("unsupported digest algorithm %q", desc.Digest.Algorithm)
+	}
+	// The declared size is checked before the config is read into memory.
+	if s.Limits.MaxLayerSize > 0 && desc.Size > s.Limits.MaxLayerSize {
+		return nil, rep, nil, fmt.Errorf("larger than %d bytes: %w", s.Limits.MaxLayerSize, extract.ErrLimitExceeded)
+	}
+	key := cacheKey(rep.Digest, "config", false, version, s.Limits)
+	res, cached := s.Cache.get(key)
+	if !cached {
+		res, cached = fresh[key]
+	}
+	var raw []byte
+	if !cached || isImageConfig(desc.MediaType) {
+		if raw, err = readConfig(img, desc, s.Limits); err != nil {
+			return nil, rep, nil, err
+		}
+	}
+	if !cached {
+		res = &layerResult{}
+		if raw == nil {
+			// Over the maximum file size: skipped without reading it.
+			res.meta = &extract.Layer{Skipped: []extract.Skipped{{Path: extract.ConfigPath, Size: desc.Size,
+				Reason: fmt.Sprintf("larger than max file size (%d bytes)", s.Limits.MaxFileSize), Signature: extract.SigMaxFileSize,
+				// The config is stored uncompressed: its digest is the
+				// hash of its content.
+				SHA256: desc.Digest.Hex}}}
+		} else if res.meta, err = extract.Blob(bytes.NewReader(raw), extract.ConfigPath, s.Limits, queueFiles(ctx, res, jobs)); err != nil {
+			return nil, rep, nil, err
+		}
+		fresh[key] = res
+	}
+	rep.Cached = cached
+	rep.Bytes = desc.Size
+	cf := &v1.ConfigFile{}
+	if isImageConfig(desc.MediaType) {
+		if raw == nil {
+			return nil, rep, nil, fmt.Errorf("image config larger than max file size (%d bytes)", s.Limits.MaxFileSize)
+		}
+		if cf, err = v1.ParseConfigFile(bytes.NewReader(raw)); err != nil {
+			return nil, rep, nil, fmt.Errorf("parse: %w", err)
+		}
+	}
+	return cf, rep, res, nil
+}
+
+// readConfig reads the config blob of img and verifies it against desc. It
+// returns nil if the blob is larger than the maximum file size.
+func readConfig(img v1.Image, desc v1.Descriptor, lim extract.Limits) ([]byte, error) {
+	if lim.MaxFileSize > 0 && desc.Size > lim.MaxFileSize {
+		return nil, nil
+	}
+	raw, err := img.RawConfigFile()
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	if int64(len(raw)) != desc.Size {
+		return nil, fmt.Errorf("size %d does not match the manifest (%d)", len(raw), desc.Size)
+	}
+	if sum := sha256.Sum256(raw); hex.EncodeToString(sum[:]) != desc.Digest.Hex {
+		return nil, fmt.Errorf("content does not match digest %s", desc.Digest)
+	}
+	return raw, nil
+}
+
+// isImageConfig reports whether a config of media type mt is an image
+// config (OCI or Docker) and is parsed. An empty media type is taken as
+// one, as by container runtimes.
+func isImageConfig(mt types.MediaType) bool {
+	return mt == "" || mt == types.OCIConfigJSON || mt == types.DockerConfigJSON
+}
+
 // walkLayer reads layer l and queues its files: as a tar archive if tar is
 // set or its content starts with a tar header, else as one file. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
@@ -419,7 +505,30 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 	h := sha256.New()
 	r := bufio.NewReader(io.TeeReader(rc, h))
 	tar = tar || extract.StartsWithTar(r)
-	queue := func(f extract.File) error {
+	queue := queueFiles(ctx, res, jobs)
+	var meta *extract.Layer
+	if tar {
+		meta, err = extract.Walk(r, s.Limits, queue)
+	} else {
+		meta, err = extract.Blob(r, extract.BlobPath, s.Limits, queue)
+	}
+	if err != nil {
+		return err
+	}
+	// Walk and Blob read to the end, so go-containerregistry has verified
+	// the blob digest at EOF.
+	if got := hex.EncodeToString(h.Sum(nil)); withDiffID && got != diffID.Hex {
+		return fmt.Errorf("content does not match diffID (got sha256:%s)", got)
+	}
+	res.meta = meta
+	return nil
+}
+
+// queueFiles returns a function that queues a file of res for the workers.
+// A file above bufferLimit is streamed: the function then returns once the
+// worker has read it.
+func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func(extract.File) error {
+	return func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size}
 		if f.Size > bufferLimit {
 			job.stream, job.done = f.Content, make(chan error, 1)
@@ -448,30 +557,27 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 		// answers, and quickly once ctx is cancelled.
 		return <-job.done
 	}
-	var meta *extract.Layer
-	if tar {
-		meta, err = extract.Walk(r, s.Limits, queue)
-	} else {
-		meta, err = extract.Blob(r, s.Limits, queue)
-	}
-	if err != nil {
-		return err
-	}
-	// Walk and Blob read to the end, so go-containerregistry has verified
-	// the blob digest at EOF.
-	if got := hex.EncodeToString(h.Sum(nil)); withDiffID && got != diffID.Hex {
-		return fmt.Errorf("content does not match diffID (got sha256:%s)", got)
-	}
-	res.meta = meta
-	return nil
 }
 
-func buildPlatformReport(p source.PlatformImage, layers []LayerReport, results []*layerResult) PlatformReport {
+func buildPlatformReport(p source.PlatformImage, cfgRep ConfigReport, config *layerResult, layers []LayerReport, results []*layerResult) PlatformReport {
 	metas := make([]*extract.Layer, len(results))
 	for i, r := range results {
 		metas[i] = r.meta
 	}
-	pr := PlatformReport{Platform: p.Platform, Digest: p.Digest, Layers: layers}
+	cfgRep.Files = config.meta.Files
+	pr := PlatformReport{Platform: p.Platform, Digest: p.Digest, Config: cfgRep, Layers: layers}
+	// The config belongs to no layer: its findings have layer 0.
+	pr.Files += config.meta.Files
+	for _, h := range config.hits {
+		f := Finding{Platform: p.Platform, Path: h.path, Signature: h.signature, SHA256: h.sha256, Status: StatusPresent}
+		if info, ok := yararules.Lookup(h.signature); ok {
+			f.Rule = &info
+		}
+		pr.Findings = append(pr.Findings, f)
+	}
+	for _, sk := range append(config.meta.Skipped, config.limited...) {
+		pr.Skipped = append(pr.Skipped, SkippedFile{Platform: p.Platform, Skipped: sk})
+	}
 	for i, r := range results {
 		pr.Files += r.meta.Files
 		for _, h := range r.hits {

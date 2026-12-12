@@ -46,6 +46,19 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   Index entries with the platform `unknown` (attestations) are still
   skipped when an index is scanned; they are scanned when their own
   manifest digest is.
+- **The config blob** of every image and artifact is scanned as one file,
+  reported at the path `/(config)` with layer 0 (`config` in the table,
+  SARIF, Harbor and the web UI). It belongs to no layer. For an image it
+  is metadata, but an artifact can put anything into it, and an artifact
+  without layers would otherwise be reported clean with nothing scanned.
+  The config is parsed (platform, history, diffIDs) only if its media type
+  is an image config (`application/vnd.oci.image.config.v1+json`,
+  `application/vnd.docker.container.image.v1+json` or none); any other
+  config need not be JSON. The media type is chosen by whoever builds the
+  artifact, which is why every config is scanned, whatever it says. Its
+  size is checked against the manifest before it is read: over
+  `--max-file-size` it is skipped (the report is incomplete), over
+  `--max-layer-size` the scan fails. Its result is cached like a layer's.
 - **Layer cache.** Results are kept per layer digest, engine and signature
   database version; base layers are scanned once. Layers with files that
   clamd refused are not cached, so they are scanned again.

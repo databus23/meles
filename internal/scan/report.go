@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -51,9 +52,21 @@ type PlatformReport struct {
 	Platform string        `json:"platform"`
 	Digest   string        `json:"digest"`
 	Files    int           `json:"files"`
+	Config   ConfigReport  `json:"config"`
 	Layers   []LayerReport `json:"layers"`
 	Findings []Finding     `json:"findings"`
 	Skipped  []SkippedFile `json:"skipped"`
+}
+
+// ConfigReport describes the config blob of a platform image. It is
+// scanned as one file at extract.ConfigPath; its findings and skipped
+// entries have layer 0.
+type ConfigReport struct {
+	Digest    string `json:"digest"`
+	MediaType string `json:"mediaType"`
+	Files     int    `json:"files"`
+	Bytes     int64  `json:"bytes"`
+	Cached    bool   `json:"cached"`
 }
 
 // LayerReport describes one layer of a platform image.
@@ -69,7 +82,8 @@ type LayerReport struct {
 
 // Finding is a file the engine flagged.
 type Finding struct {
-	Platform  string `json:"platform"`
+	Platform string `json:"platform"`
+	// Layer is the 1-based layer index, 0 for the config.
 	Layer     int    `json:"layer"`
 	DiffID    string `json:"diffID"`
 	Path      string `json:"path"`
@@ -94,10 +108,20 @@ type Finding struct {
 // SkippedFile is a file that was not scanned.
 type SkippedFile struct {
 	Platform string `json:"platform"`
-	Layer    int    `json:"layer"`
+	// Layer is the 1-based layer index, 0 for the config.
+	Layer int `json:"layer"`
 	extract.Skipped
 	// Ignored is set if an ignore rule matched.
 	Ignored *ignore.Match `json:"ignored,omitempty"`
+}
+
+// LayerName names layer n of a finding or skipped file for people: "layer
+// n", or "config" for 0.
+func LayerName(n int) string {
+	if n == 0 {
+		return "config"
+	}
+	return fmt.Sprintf("layer %d", n)
 }
 
 // counts reports whether an entry counts for the verdict.
