@@ -104,7 +104,7 @@ func TestIgnoreRules(t *testing.T) {
 		"namespace": {"shop"}, "back": {"/cluster/shop/replicaset-miner-app"}}
 	_, out = e.do("GET", "/ignores/new?"+q.Encode(), "", "")
 	for _, want := range []string{`value="/usr/bin/xmrig"`, `id="scope-ns" name="scope" value="namespace" checked`, `name="exact" value="1" checked`,
-		`value="` + time.Now().AddDate(0, 0, defaultIgnoreDays).Format("2006-01-02") + `"`} {
+		`value="` + time.Now().UTC().AddDate(0, 0, defaultIgnoreDays).Format("2006-01-02") + `"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("form without %s", want)
 		}
