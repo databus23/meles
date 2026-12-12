@@ -3,6 +3,23 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## v0.6.1
+
+Security release: no new features, no change in behaviour.
+
+### Upgrade
+
+Nothing to do.
+
+### Fixed
+
+- Built with Go 1.26.12 and `golang.org/x/net` 0.64.0, which fix
+  CVE-2026-97044, CVE-2026-97047, CVE-2026-97048, CVE-2026-97049 and
+  CVE-2026-97053 in the binaries and the `meles` image.
+- The `meles-mirror` image is rebuilt on the current
+  `cgr.dev/chainguard/python` base, and `meles-clamd` with the current
+  Alpine packages.
+
 ## v0.6.0
 
 clamd runs on arm64, every pod of the chart meets the `restricted` Pod
