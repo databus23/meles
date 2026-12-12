@@ -271,3 +271,35 @@ from the server's ingress or HTTPRoute; empty if none is known.
 {{- printf "https://%s" (first $s.httpRoute.hostnames) }}
 {{- end }}
 {{- end }}
+
+{{/* Spool for images that are unpacked with random access (squashfs). */}}
+{{- define "meles.spoolEnv" -}}
+- {name: MELES_SPOOL_DIR, value: /spool}
+- {name: MELES_MAX_SPOOL_SIZE, value: {{ .Values.scan.spool.maxSize | quote }}}
+{{- end }}
+
+{{- define "meles.spoolMounts" -}}
+- {name: spool, mountPath: /spool}
+{{- end }}
+
+{{- define "meles.spoolVolumes" -}}
+{{- $s := .Values.scan.spool }}
+- name: spool
+{{- if $s.ephemeralVolume.size }}
+  ephemeral:
+    volumeClaimTemplate:
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $s.ephemeralVolume.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $s.ephemeralVolume.size | quote }}
+{{- else }}
+  emptyDir:
+    {{- with $s.sizeLimit }}
+    sizeLimit: {{ . | quote }}
+    {{- end }}
+{{- end }}
+{{- end }}

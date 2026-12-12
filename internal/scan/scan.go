@@ -29,6 +29,7 @@ import (
 	"github.com/movray/meles/internal/engine"
 	"github.com/movray/meles/internal/extract"
 	"github.com/movray/meles/internal/source"
+	"github.com/movray/meles/internal/spool"
 	"github.com/movray/meles/internal/yararules"
 )
 
@@ -71,6 +72,9 @@ type Scanner struct {
 	Cache  *Cache
 	Source source.Options
 	Logger *slog.Logger
+	// Spool holds images that are unpacked with random access, such as
+	// squashfs. Without one they are reported as skipped.
+	Spool *spool.Spool
 }
 
 // Progress is reported while a scan runs.
@@ -92,6 +96,8 @@ type layerResult struct {
 	// images holds files that are filesystem or disk images: scanned as a
 	// whole, but not file by file.
 	images []extract.Skipped
+	// unpacked counts the files queued from unpacked images.
+	unpacked int
 }
 
 // limitSignaturePrefix marks clamd results for files that exceeded one of
@@ -101,6 +107,8 @@ const limitSignaturePrefix = "Heuristics.Limits.Exceeded"
 
 type hit struct {
 	path, signature, sha256 string
+	// outer is the image the file was unpacked from, if any.
+	outer string
 }
 
 // bufferLimit is the largest file that is read into memory and queued, so
@@ -122,6 +130,8 @@ type scanJob struct {
 	// image is the format if the file is a filesystem or disk image
 	// (extract.DetectImage).
 	image string
+	// outer is the image the file was unpacked from, if any.
+	outer string
 }
 
 // Option changes a single scan.
@@ -261,7 +271,7 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 					log.Debug("layer read", "platform", p.Platform, "layer", li+1, "files", res.meta.Files)
 				}
 				lr.Cached = cached
-				lr.Files = res.meta.Files
+				lr.Files = res.meta.Files + res.unpacked
 				lr.Bytes = res.meta.Bytes
 				plats[pi].results[li] = res
 				plats[pi].layers[li] = lr
@@ -282,6 +292,13 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 				err := s.scanFile(gctx, &sess, j)
 				if j.done != nil {
 					j.done <- err
+					// An image that cannot be read while a worker streams
+					// a file of it: the producer reports the image as
+					// skipped, the scan goes on.
+					var ue *errUnpack
+					if errors.As(err, &ue) {
+						continue
+					}
 				}
 				if err != nil {
 					return err
@@ -388,6 +405,13 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		return nil
 	}
 	if err != nil {
+		var ue *errUnpack
+		if errors.As(er.err, &ue) {
+			// The stream broke off: the session is in an unknown state.
+			(*sess).Close()
+			*sess = nil
+			return er.err
+		}
 		if er.err == nil && ctx.Err() == nil {
 			err = &EngineError{err}
 		}
@@ -418,7 +442,7 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	if strings.HasPrefix(sig, limitSignaturePrefix) {
 		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
 	} else {
-		j.res.hits = append(j.res.hits, hit{j.path, sig, h})
+		j.res.hits = append(j.res.hits, hit{j.path, sig, h, j.outer})
 	}
 	return nil
 }
@@ -461,7 +485,7 @@ func (s *Scanner) scanConfig(ctx context.Context, img v1.Image, version engine.V
 				// The config is stored uncompressed: its digest is the
 				// hash of its content.
 				SHA256: desc.Digest.Hex}}}
-		} else if res.meta, err = extract.Blob(bytes.NewReader(raw), extract.ConfigPath, s.Limits, queueFiles(ctx, res, jobs)); err != nil {
+		} else if res.meta, err = extract.Blob(bytes.NewReader(raw), extract.ConfigPath, s.Limits, s.queueFiles(ctx, res, jobs, 0)); err != nil {
 			return nil, rep, nil, err
 		}
 		fresh[key] = res
@@ -506,6 +530,16 @@ func isImageConfig(mt types.MediaType) bool {
 	return mt == "" || mt == types.OCIConfigJSON || mt == types.DockerConfigJSON
 }
 
+// blobImage reports whether the layer content in r, which is no tar
+// archive, is an image to unpack.
+func (s *Scanner) blobImage(r *bufio.Reader) bool {
+	if s.Spool == nil {
+		return false
+	}
+	head, _ := r.Peek(extract.DetectPeek)
+	return s.unpackable(extract.DetectImage(head))
+}
+
 // walkLayer reads layer l and queues its files: as a tar archive if tar is
 // set or its content starts with a tar header, else as one file. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
@@ -523,13 +557,21 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 	}
 	defer rc.Close()
 	h := sha256.New()
-	r := bufio.NewReader(io.TeeReader(rc, h))
+	r := bufio.NewReaderSize(io.TeeReader(rc, h), extract.DetectPeek)
 	tar = tar || extract.StartsWithTar(r)
-	queue := queueFiles(ctx, res, jobs)
+	queue := s.queueFiles(ctx, res, jobs, 0)
 	var meta *extract.Layer
-	if tar {
-		meta, err = extract.Walk(r, s.Limits, queue)
-	} else {
+	switch {
+	case tar:
+		meta, err = extract.WalkLarge(r, s.Limits, queue, s.unpackLarge(ctx, res, jobs))
+	case s.blobImage(r):
+		// A squashfs layer, such as an OS image, is unpacked whatever its
+		// size: its files are scanned one by one.
+		cr := &countReader{r: r}
+		if err = s.unpack(ctx, res, jobs, extract.BlobPath, cr); err == nil {
+			meta = extract.BlobLayer(cr.n)
+		}
+	default:
 		meta, err = extract.Blob(r, extract.BlobPath, s.Limits, queue)
 	}
 	if err != nil {
@@ -546,16 +588,20 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 
 // queueFiles returns a function that queues a file of res for the workers.
 // A file above bufferLimit is streamed: the function then returns once the
-// worker has read it.
-func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func(extract.File) error {
+// worker has read it. At depth 0 a squashfs image is unpacked if the
+// Scanner has a spool; files unpacked from it are queued at depth 1.
+func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob, depth int) func(extract.File) error {
 	return func(f extract.File) error {
-		job := scanJob{res: res, path: f.Path, size: f.Size}
+		job := scanJob{res: res, path: f.Path, size: f.Size, outer: f.Outer}
 		if f.Size > bufferLimit {
 			br := bufio.NewReaderSize(f.Content, extract.DetectPeek)
 			// A short peek (a smaller file or a read error) is looked at
 			// as far as it goes; the error comes back when it is read.
 			head, _ := br.Peek(extract.DetectPeek)
 			job.image = extract.DetectImage(head)
+			if depth == 0 && s.unpackable(job.image) {
+				return s.unpack(ctx, res, jobs, f.Path, br)
+			}
 			job.stream, job.done = br, make(chan error, 1)
 		} else {
 			// A file of unknown size (-1) is only read into memory if it
@@ -565,8 +611,12 @@ func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func
 				return fmt.Errorf("read %s: %w", f.Path, err)
 			}
 			job.image = extract.DetectImage(data[:min(len(data), extract.DetectPeek)])
+			rest := io.MultiReader(bytes.NewReader(data), f.Content)
+			if depth == 0 && s.unpackable(job.image) {
+				return s.unpack(ctx, res, jobs, f.Path, rest)
+			}
 			if len(data) > bufferLimit {
-				job.stream, job.done = io.MultiReader(bytes.NewReader(data), f.Content), make(chan error, 1)
+				job.stream, job.done = rest, make(chan error, 1)
 			} else {
 				job.data, job.size = data, int64(len(data))
 			}
@@ -582,6 +632,25 @@ func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func
 		// The worker reads from the layer: wait until it is done. It always
 		// answers, and quickly once ctx is cancelled.
 		return <-job.done
+	}
+}
+
+// unpackLarge is the hook of extract.WalkLarge: it unpacks a squashfs image
+// over the maximum file size, whose files may each be small enough.
+func (s *Scanner) unpackLarge(ctx context.Context, res *layerResult, jobs chan<- scanJob) func(extract.File) (bool, error) {
+	if s.Spool == nil {
+		return nil
+	}
+	return func(f extract.File) (bool, error) {
+		br, ok := f.Content.(*bufio.Reader)
+		if !ok {
+			return false, nil
+		}
+		head, _ := br.Peek(extract.DetectPeek)
+		if !s.unpackable(extract.DetectImage(head)) {
+			return false, nil
+		}
+		return true, s.unpack(ctx, res, jobs, f.Path, br)
 	}
 }
 
@@ -605,7 +674,7 @@ func buildPlatformReport(p source.PlatformImage, cfgRep ConfigReport, config *la
 		pr.Skipped = append(pr.Skipped, SkippedFile{Platform: p.Platform, Skipped: sk})
 	}
 	for i, r := range results {
-		pr.Files += r.meta.Files
+		pr.Files += r.meta.Files + r.unpacked
 		for _, h := range r.hits {
 			f := Finding{
 				Platform:  p.Platform,
@@ -620,7 +689,8 @@ func buildPlatformReport(p source.PlatformImage, cfgRep ConfigReport, config *la
 			if info, ok := yararules.Lookup(h.signature); ok {
 				f.Rule = &info
 			}
-			if j, how := extract.HiddenBy(h.path, i, metas); j >= 0 {
+			// A file unpacked from an image shares the image's fate.
+			if j, how := extract.HiddenBy(cmp.Or(h.outer, h.path), i, metas); j >= 0 {
 				f.HiddenByLayer = j + 1
 				f.HiddenHow = how
 				f.Status = StatusDeleted

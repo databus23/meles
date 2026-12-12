@@ -54,6 +54,9 @@ type File struct {
 	Path    string
 	Size    int64
 	Content io.Reader
+	// Outer is the path of the image a file was unpacked from, such as a
+	// squashfs image; empty for a file of the layer itself.
+	Outer string
 }
 
 // Signatures of skipped files, in the style of the engine's
@@ -125,6 +128,15 @@ type Layer struct {
 // end of the archive cannot be attributed to a file and is reported as
 // skipped.
 func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
+	return WalkLarge(r, lim, fn, nil)
+}
+
+// WalkLarge is Walk, but passes a regular file over lim.MaxFileSize to
+// large first, which may unpack it. Its Content is a *bufio.Reader of at
+// least DetectPeek bytes: large may Peek and return false without reading,
+// then the file is reported as skipped as by Walk. If large returns true,
+// it has read the content and the file counts as scanned.
+func WalkLarge(r io.Reader, lim Limits, fn func(File) error, large func(File) (bool, error)) (*Layer, error) {
 	cr := &countingReader{r: r}
 	tr := tar.NewReader(cr)
 	l := newLayer()
@@ -196,9 +208,22 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 			continue
 		}
 		if lim.MaxFileSize > 0 && h.Size > lim.MaxFileSize {
+			content := io.Reader(tr)
+			if large != nil {
+				br := bufio.NewReaderSize(tr, DetectPeek)
+				handled, err := large(File{Path: p, Size: h.Size, Content: br})
+				if err != nil {
+					return nil, err
+				}
+				if handled {
+					l.Files++
+					continue
+				}
+				content = br
+			}
 			// The content is read anyway to get to the next entry; its hash
 			// lets an ignore rule name exactly this file.
-			sum, err := hashRest(tr)
+			sum, err := hashRest(content)
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", p, err)
 			}
@@ -377,4 +402,13 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// BlobLayer is the Layer of a layer that is no archive and was unpacked as
+// an image by the caller: n bytes, one file (the image).
+func BlobLayer(n int64) *Layer {
+	l := newLayer()
+	l.Bytes = n
+	l.Files = 1
+	return l
 }

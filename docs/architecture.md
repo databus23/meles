@@ -77,6 +77,26 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   dictionary or window is over 64 MiB is not looked into. Unpacking a
   format needs a stable, maintained Go library; formats without one are
   only recognised.
+- **squashfs images are unpacked** with go-diskfs (pure Go): a file in a
+  layer or a whole layer (an OS image). It needs random access, so the image
+  is first copied into the spool (`--spool-dir`, default `$TMPDIR`; `/spool`
+  in the chart), within a budget shared by all scans of the process
+  (`--max-spool-size`, default 4G; `0` turns unpacking off). Each file in it
+  is scanned like a file of the layer and reported as
+  `/vm/rootfs.sqsh!/etc/shadow`; it shares the layer, status and history of
+  the image, so a squashfs image deleted by a later layer gives `deleted`
+  findings. The image is unpacked whatever its size: only its files must be
+  below `--max-file-size`, so an image over the limit is complete once its
+  files are scanned. Limits: `--max-files` entries and `--max-layer-size`
+  bytes of files per image. One level only: an image in a squashfs image is
+  scanned as a whole and reported as skipped. An image that does not fit
+  into the spool is reported as skipped (`meles.Limits.MaxSpoolSize`, not
+  cached, so it is unpacked once there is room). One that cannot be read
+  (broken, or lz4: go-diskfs reads LZ4 frames instead of the LZ4 blocks of
+  mksquashfs) is scanned as a whole and reported as skipped. Errors and
+  panics of the library are caught: they mark the image, never end the scan
+  or count as clean. Spool files are removed when the image is done (on
+  Linux right after they are created, so nothing is left if meles dies).
 - **Limits** against tar and zip bombs: total size per layer, size per file,
   number of files per layer. Paths are checked against traversal (`../`,
   absolute paths, symlinks out of the target). Files above

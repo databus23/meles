@@ -176,6 +176,7 @@ spec:
             {{- end }}
             - {name: MELES_RESCAN_INTERVAL, value: {{ .Values.operator.rescanInterval | quote }}}
             - {name: MELES_MAX_FILE_SIZE, value: {{ .Values.scan.maxFileSize | quote }}}
+            {{- include "meles.spoolEnv" . | nindent 12 }}
             - {name: MELES_MAX_LAYER_SIZE, value: {{ .Values.scan.maxLayerSize | default "4G" | quote }}}
             {{- if .Values.operator.gate.enabled }}
             - {name: MELES_GATE, value: "true"}
@@ -205,6 +206,7 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             {{- include "meles.clamdClientMounts" . | nindent 12 }}
+            {{- include "meles.spoolMounts" . | nindent 12 }}
             {{- include "meles.registryMounts" . | nindent 12 }}
             {{- if .Values.operator.registryAuthSecret }}
             - {name: docker-config, mountPath: /docker, readOnly: true}
@@ -216,6 +218,7 @@ spec:
         - name: tmp
           emptyDir: {}
         {{- include "meles.clamdClientVolumes" . | nindent 8 }}
+        {{- include "meles.spoolVolumes" . | nindent 8 }}
         {{- include "meles.registryVolumes" . | nindent 8 }}
         {{- if .Values.operator.registryAuthSecret }}
         - name: docker-config

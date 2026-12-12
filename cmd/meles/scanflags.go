@@ -13,6 +13,7 @@ import (
 	"github.com/movray/meles/internal/extract"
 	"github.com/movray/meles/internal/scan"
 	"github.com/movray/meles/internal/source"
+	"github.com/movray/meles/internal/spool"
 )
 
 // scanFlags are shared by all commands that scan.
@@ -25,6 +26,8 @@ type scanFlags struct {
 	maxFileSize  sizeValue
 	maxLayerSize sizeValue
 	maxFiles     int
+	spoolDir     string
+	maxSpoolSize sizeValue
 	insecure     bool
 	mirrors      []string
 	// restrict and allowPrivate are only set by commands that scan
@@ -37,6 +40,7 @@ type scanFlags struct {
 func (f *scanFlags) register(fs *pflag.FlagSet) {
 	f.maxFileSize = 768 << 20
 	f.maxLayerSize = 4 << 30
+	f.maxSpoolSize = 4 << 30
 	fs.StringVar(&f.clamd, "clamd", "unix:///run/clamav/clamd.ctl", "clamd address: unix:///path, tcp://host:3310 or tls://host:3310 (meles clamd-proxy)")
 	fs.StringVar(&f.clamdToken, "clamd-token", "", "token for meles clamd-proxy; prefer MELES_CLAMD_TOKEN, a flag is visible in the process list")
 	fs.StringVar(&f.clamdCA, "clamd-ca", "", "CA certificate (PEM) of meles clamd-proxy; default: system roots")
@@ -45,6 +49,8 @@ func (f *scanFlags) register(fs *pflag.FlagSet) {
 	fs.Var(&f.maxFileSize, "max-file-size", "skip and report files larger than this, at most 2047M (ClamAV's limit); keep it at or below clamd's StreamMaxLength and MaxFileSize")
 	fs.Var(&f.maxLayerSize, "max-layer-size", "fail on layers larger than this (uncompressed)")
 	fs.IntVar(&f.maxFiles, "max-files", 500000, "fail on layers with more entries than this")
+	fs.StringVar(&f.spoolDir, "spool-dir", "", "directory for temporary copies of images that are unpacked with random access, such as squashfs (default: $TMPDIR)")
+	fs.Var(&f.maxSpoolSize, "max-spool-size", "disk space for those copies, shared by all scans of the process; an image that does not fit is reported as skipped (0 = never unpack them)")
 	fs.BoolVar(&f.insecure, "insecure-registry", false, "allow plain HTTP registries")
 	fs.StringSliceVar(&f.mirrors, "registry-mirror", nil, "pull a registry's images from a mirror first, e.g. docker.io=harbor.example.com/dockerhub (a Harbor proxy cache project); repeatable or comma-separated; the registry itself is the fallback")
 }
@@ -93,8 +99,13 @@ func (f *scanFlags) scanner(cache *scan.Cache) (*scan.Scanner, error) {
 	if f.maxFileSize > clamd.MaxFileSize {
 		return nil, fmt.Errorf("--max-file-size %s: ClamAV cannot scan files larger than 2G minus 1 byte, use at most 2047M", f.maxFileSize.String())
 	}
+	var sp *spool.Spool
+	if f.maxSpoolSize > 0 {
+		sp = spool.New(f.spoolDir, int64(f.maxSpoolSize))
+	}
 	return &scan.Scanner{
 		Engine:      c,
+		Spool:       sp,
 		Limits:      extract.Limits{MaxFileSize: int64(f.maxFileSize), MaxLayerSize: int64(f.maxLayerSize), MaxFiles: f.maxFiles},
 		Concurrency: f.concurrency,
 		Cache:       cache,

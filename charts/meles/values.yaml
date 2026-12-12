@@ -26,6 +26,26 @@ scan:
   # protects against tar bombs. Layers are streamed, so a higher value costs
   # time, not memory. Machine learning images can need more than the default.
   maxLayerSize: 4G
+  # squashfs images (a file in a layer or a whole layer, such as an OS
+  # image) are unpacked and their files scanned one by one. They need
+  # random access, so the server, the operator and the Harbor adapter copy
+  # them into a spool volume at /spool first. An image that does not fit is
+  # reported as skipped, never clean. Other filesystem and disk images
+  # (ext4, qcow2, ...) are recognised but not unpacked: skipped as well.
+  spool:
+    # Disk space for those copies, shared by all scans of a pod; "0" turns
+    # unpacking off.
+    maxSize: 4G
+    # sizeLimit of the emptyDir; keep it above maxSize. Add an
+    # ephemeral-storage request to the pod's resources if your nodes have
+    # little local disk.
+    sizeLimit: 5Gi
+    # Instead of an emptyDir, a generic ephemeral volume from a storage
+    # class (created and deleted with the pod), for nodes with little local
+    # disk: set size, e.g. 5Gi.
+    ephemeralVolume:
+      storageClassName: ""
+      size: ""
   # Mirrors the server and the operator pull from first, e.g. a Harbor
   # proxy cache project per upstream registry; the registry itself is the
   # fallback (as in containerd). Mirrors are trusted for tags, digests are

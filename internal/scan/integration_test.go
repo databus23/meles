@@ -13,6 +13,7 @@ import (
 	"github.com/movray/meles/internal/engine/clamd"
 	"github.com/movray/meles/internal/extract"
 	"github.com/movray/meles/internal/source"
+	"github.com/movray/meles/internal/spool"
 	"github.com/movray/meles/internal/testimage"
 )
 
@@ -140,6 +141,33 @@ func TestRealClamdFilesystemImage(t *testing.T) {
 	sk := rep.Skipped()
 	if len(rep.Findings()) != 0 || len(sk) != 1 || sk[0].Path != "/vm/disk.img" || sk[0].Signature != extract.SigFilesystemImage || rep.Complete {
 		t.Errorf("findings = %+v, skipped = %+v, complete = %v", rep.Findings(), sk, rep.Complete)
+	}
+}
+
+// TestRealClamdSquashfs scans a file in a squashfs image: clamd's EICAR
+// hash signature only matches the file meles unpacked from it.
+func TestRealClamdSquashfs(t *testing.T) {
+	c := realClamd(t)
+	// Padded, so that the image is compressed and EICAR is not in its raw
+	// bytes as a file of its own.
+	rootfs, err := testimage.Squashfs(map[string]string{"/etc/eicar.com": testimage.EICAR(), "/etc/padding": strings.Repeat("meles ", 10000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := testimage.Build([]testimage.Layer{{Files: map[string]string{"/vm/rootfs.sqsh": string(rootfs)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"vm": img})
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 2, Source: source.Options{Insecure: true},
+		Spool: spool.New(t.TempDir(), 64<<20)}
+	rep, err := s.Scan(context.Background(), reg.Ref("vm"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != "/vm/rootfs.sqsh!/etc/eicar.com" || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+		t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
 	}
 }
 

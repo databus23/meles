@@ -81,6 +81,7 @@ spec:
             - {name: MELES_HARBOR_NAMESPACE, value: {{ . | quote }}}
             {{- end }}
             - {name: MELES_MAX_FILE_SIZE, value: {{ .Values.scan.maxFileSize | quote }}}
+            {{- include "meles.spoolEnv" . | nindent 12 }}
             - {name: MELES_MAX_LAYER_SIZE, value: {{ .Values.scan.maxLayerSize | default "4G" | quote }}}
             {{- if $v.ignoreRules }}
             - {name: MELES_IGNOREFILE, value: /ignore/ignore.yaml}
@@ -117,6 +118,7 @@ spec:
             - {name: upstream-token, mountPath: /upstream-token, readOnly: true}
             {{- end }}
             {{- include "meles.clamdClientMounts" . | nindent 12 }}
+            {{- include "meles.spoolMounts" . | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -138,6 +140,7 @@ spec:
               - {key: token, path: token}
         {{- end }}
         {{- include "meles.clamdClientVolumes" . | nindent 8 }}
+        {{- include "meles.spoolVolumes" . | nindent 8 }}
 ---
 apiVersion: v1
 kind: Service
