@@ -84,6 +84,7 @@ signature you can use in an ignore rule:
 | `meles.Limits.StreamMaxLength` | clamd refused the stream as too large. | Raise `StreamMaxLength` in clamd. The chart keeps it in line with `scan.maxFileSize`. |
 | `Heuristics.Limits.Exceeded.*` | clamd could not finish the file within its limits, for example with very large binaries or deeply nested archives. | Raise the limit in the name (`clamd.maxScanSize`, `maxScanTime`, `maxFiles`, `maxRecursion`), then rescan. |
 | `meles.Unsupported.TarEntry` | The layer has a tar entry of a type meles does not read. | Look at the file. Ignore it if it is harmless. |
+| `meles.Unsupported.FilesystemImage` | The file or layer is a filesystem or disk image (squashfs, EROFS, ext4, qcow2, a partitioned disk, ... also inside gzip, xz, zstd or bzip2). clamd scanned it as a whole, which finds what is stored uncompressed, but not the files in it one by one. The reason names the format. | Check where the image comes from (a VM disk of KubeVirt, test data of a package). Ignore it with its `sha256` if you trust it. |
 | `meles.Unsupported.TrailingData` | The layer has data after the end of its tar archive. No container sees it, but the image ships it, and normal image builders do not produce it. | Find out how the layer was built. The JSON report has its `sha256`. |
 
 Some files stay `Incomplete` at any limit: a very large binary may exceed

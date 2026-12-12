@@ -123,6 +123,26 @@ func TestRealClamdConfig(t *testing.T) {
 	}
 }
 
+// TestRealClamdFilesystemImage checks that clamd finds nothing in an ext4
+// image of its own, so that meles reports it as skipped and never clean.
+func TestRealClamdFilesystemImage(t *testing.T) {
+	c := realClamd(t)
+	img, err := testimage.Build([]testimage.Layer{{Files: map[string]string{"/vm/disk.img": ext4Image(0)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"vm": img})
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 1, Source: source.Options{Insecure: true}}
+	rep, err := s.Scan(context.Background(), reg.Ref("vm"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk := rep.Skipped()
+	if len(rep.Findings()) != 0 || len(sk) != 1 || sk[0].Path != "/vm/disk.img" || sk[0].Signature != extract.SigFilesystemImage || rep.Complete {
+		t.Errorf("findings = %+v, skipped = %+v, complete = %v", rep.Findings(), sk, rep.Complete)
+	}
+}
+
 // TestRealClamdBlobOverMaxFileSize cuts off the stream of a layer that is
 // no tar archive at the max file size: the next layer is still scanned.
 func TestRealClamdBlobOverMaxFileSize(t *testing.T) {

@@ -62,6 +62,21 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
 - **Layer cache.** Results are kept per layer digest, engine and signature
   database version; base layers are scanned once. Layers with files that
   clamd refused are not cached, so they are scanned again.
+- **Filesystem and disk images** inside an image or as a layer are
+  recognised by their magic numbers: squashfs, EROFS, cramfs, ext2/3/4,
+  XFS, btrfs, ReiserFS, NTFS, FAT, qcow2, VMDK, VHD, VHDX, VDI, Android
+  sparse images and disks with a GPT or MBR partition table, also inside
+  gzip, xz, zstd or bzip2 (the first 72 KiB are decompressed to look). clamd
+  reads none of them: it would scan such a file as one opaque blob, and a
+  disk with malware in it would pass as clean. meles still sends the raw
+  bytes to clamd, which finds what is stored uncompressed, and reports the
+  file as skipped (`meles.Unsupported.FilesystemImage`), so the report is
+  incomplete. ISO 9660, which clamd unpacks itself, is not reported, also
+  with a partition table (isohybrid). Checked with ClamAV 1.4.7 and an EICAR
+  hash signature, which only matches a file clamd extracted. A wrapper whose
+  dictionary or window is over 64 MiB is not looked into. Unpacking a
+  format needs a stable, maintained Go library; formats without one are
+  only recognised.
 - **Limits** against tar and zip bombs: total size per layer, size per file,
   number of files per layer. Paths are checked against traversal (`../`,
   absolute paths, symlinks out of the target). Files above

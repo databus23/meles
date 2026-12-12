@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -88,6 +89,9 @@ type layerResult struct {
 	hits []hit
 	// limited holds files the engine could not scan completely.
 	limited []extract.Skipped
+	// images holds files that are filesystem or disk images: scanned as a
+	// whole, but not file by file.
+	images []extract.Skipped
 }
 
 // limitSignaturePrefix marks clamd results for files that exceeded one of
@@ -115,6 +119,9 @@ type scanJob struct {
 	// reports on done once it stopped reading from it.
 	stream io.Reader
 	done   chan error
+	// image is the format if the file is a filesystem or disk image
+	// (extract.DetectImage).
+	image string
 }
 
 // Option changes a single scan.
@@ -386,15 +393,28 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		}
 		return fmt.Errorf("scan %s: %w", j.path, err)
 	}
-	if sig == "" {
+	if sig == "" && j.image == "" {
 		return nil
 	}
 	h, err := sum()
+	if errors.Is(err, extract.ErrMaxFileSize) {
+		// The rest of a layer that is no archive is over MaxFileSize:
+		// extract.Blob reports it as skipped.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	j.res.mu.Lock()
 	defer j.res.mu.Unlock()
+	if j.image != "" {
+		// clamd scanned the raw bytes, which finds what is stored
+		// uncompressed, but not the files in it one by one.
+		j.res.images = append(j.res.images, extract.ImageSkipped(j.path, j.image, size(), h))
+	}
+	if sig == "" {
+		return nil
+	}
 	if strings.HasPrefix(sig, limitSignaturePrefix) {
 		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
 	} else {
@@ -531,7 +551,12 @@ func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func
 	return func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size}
 		if f.Size > bufferLimit {
-			job.stream, job.done = f.Content, make(chan error, 1)
+			br := bufio.NewReaderSize(f.Content, extract.DetectPeek)
+			// A short peek (a smaller file or a read error) is looked at
+			// as far as it goes; the error comes back when it is read.
+			head, _ := br.Peek(extract.DetectPeek)
+			job.image = extract.DetectImage(head)
+			job.stream, job.done = br, make(chan error, 1)
 		} else {
 			// A file of unknown size (-1) is only read into memory if it
 			// ends within bufferLimit.
@@ -539,6 +564,7 @@ func queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob) func
 			if err != nil {
 				return fmt.Errorf("read %s: %w", f.Path, err)
 			}
+			job.image = extract.DetectImage(data[:min(len(data), extract.DetectPeek)])
 			if len(data) > bufferLimit {
 				job.stream, job.done = io.MultiReader(bytes.NewReader(data), f.Content), make(chan error, 1)
 			} else {
@@ -575,7 +601,7 @@ func buildPlatformReport(p source.PlatformImage, cfgRep ConfigReport, config *la
 		}
 		pr.Findings = append(pr.Findings, f)
 	}
-	for _, sk := range append(config.meta.Skipped, config.limited...) {
+	for _, sk := range slices.Concat(config.meta.Skipped, config.limited, config.images) {
 		pr.Skipped = append(pr.Skipped, SkippedFile{Platform: p.Platform, Skipped: sk})
 	}
 	for i, r := range results {
@@ -604,7 +630,7 @@ func buildPlatformReport(p source.PlatformImage, cfgRep ConfigReport, config *la
 			}
 			pr.Findings = append(pr.Findings, f)
 		}
-		for _, sk := range append(r.meta.Skipped, r.limited...) {
+		for _, sk := range slices.Concat(r.meta.Skipped, r.limited, r.images) {
 			pr.Skipped = append(pr.Skipped, SkippedFile{Platform: p.Platform, Layer: i + 1, Skipped: sk})
 		}
 	}
