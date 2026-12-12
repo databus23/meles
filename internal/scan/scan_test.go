@@ -362,6 +362,10 @@ func TestScanArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	eicarTarZstd := zw.EncodeAll(eicarTar, nil)
+	eicarTarGzip, err := testimage.TarGzip(map[string]string{"/opt/eicar.com": testimage.EICAR()})
+	if err != nil {
+		t.Fatal(err)
+	}
 	eicar := []byte(testimage.EICAR())
 	eicarSum := sha256.Sum256(eicar)
 	eicarDiffID := "sha256:" + hex.EncodeToString(eicarSum[:])
@@ -401,10 +405,19 @@ func TestScanArtifacts(t *testing.T) {
 				{MediaType: "application/vnd.in-toto+json", Content: eicar},
 			},
 			[]string{"/(layer content) present"}, "", ""},
-		// The media type decides, not the content.
+		// A tar archive is walked whatever its media type, so that its
+		// findings name the file.
 		{"tar of another media type", "application/vnd.oci.empty.v1+json", `{}`,
 			[]testimage.ArtifactLayer{{MediaType: "application/octet-stream", Content: eicarTar}},
-			[]string{"/(layer content) present"}, "", ""},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		{"gzip tar of another media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/octet-stream", Content: eicarTarGzip}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		// A layer whose media type says tar is never scanned as one file:
+		// if it is no tar archive, the scan fails.
+		{"no tar of a docker zstd tar media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.docker.image.rootfs.diff.tar.zstd", Content: zw.EncodeAll(eicar, nil)}},
+			nil, "", "read tar"},
 		// A config with diffIDs is trusted only once the layer matches it,
 		// whatever the layer is.
 		{"diffID of a layer that is no tar archive", "application/vnd.oci.image.config.v1+json", imageConfig(eicarDiffID),
@@ -459,30 +472,27 @@ func hashes(t *testing.T, ss []string) []v1.Hash {
 	return out
 }
 
-// The media type decides how a layer is read: the same blob as a tar layer
-// and as another layer has two cache entries.
+// A layer whose media type says tar is read as tar, never answered from
+// the cache by the same blob read as one file under another media type.
 func TestScanCacheByMediaType(t *testing.T) {
 	reg, err := testimage.Serve(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	eicarTar, err := testimage.Tar(map[string]string{"/opt/eicar.com": testimage.EICAR()})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	s := newScanner(&fake.Engine{}, NewCache(100))
 	for _, tt := range []struct {
 		mediaType types.MediaType
 		want      []string
+		wantErr   string
 	}{
-		{"application/vnd.oci.image.layer.v1.tar", []string{"/opt/eicar.com present"}},
-		{"application/octet-stream", []string{"/(layer content) present"}},
-		{"application/vnd.oci.image.layer.v1.tar", []string{"/opt/eicar.com present"}},
+		{"application/octet-stream", []string{"/(layer content) present"}, ""},
+		{"application/vnd.oci.image.layer.v1.tar", nil, "read tar"},
+		{"application/octet-stream", []string{"/(layer content) present"}, ""},
 	} {
 		img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
-			[]testimage.ArtifactLayer{{MediaType: tt.mediaType, Content: eicarTar}})
+			[]testimage.ArtifactLayer{{MediaType: tt.mediaType, Content: []byte(testimage.EICAR())}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -490,6 +500,12 @@ func TestScanCacheByMediaType(t *testing.T) {
 			t.Fatal(err)
 		}
 		rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: err = %v, want %q", tt.mediaType, err, tt.wantErr)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

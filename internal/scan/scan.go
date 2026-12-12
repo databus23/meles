@@ -5,6 +5,7 @@
 package scan
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -230,8 +231,9 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 				tar := isTar(mt)
 				// The key includes the blob digest: the diffID comes from the
 				// image config and is only trusted once the layer was read
-				// and verified against it. The media type decides how the
-				// layer is read, so the same blob may give two results.
+				// and verified against it. A blob that is no tar archive is
+				// read as one file, or fails if its media type says tar, so
+				// the same blob may give two results.
 				key := cacheKey(lr.Digest, lr.DiffID, tar, version, s.Limits)
 				res, cached := s.Cache.get(key)
 				if !cached {
@@ -399,7 +401,7 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 }
 
 // walkLayer reads layer l and queues its files: as a tar archive if tar is
-// set, else as one file. It returns once all files
+// set or its content starts with a tar header, else as one file. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
 // that the blob digest is verified, and checks the uncompressed content
 // against diffID from the image config, unless diffID is the zero Hash
@@ -415,7 +417,8 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 	}
 	defer rc.Close()
 	h := sha256.New()
-	r := io.TeeReader(rc, h)
+	r := bufio.NewReader(io.TeeReader(rc, h))
+	tar = tar || extract.StartsWithTar(r)
 	queue := func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size}
 		if f.Size > bufferLimit {
@@ -510,10 +513,12 @@ func buildPlatformReport(p source.PlatformImage, layers []LayerReport, results [
 }
 
 // isTar reports whether a layer of media type mt is a tar archive, as are
-// image layers (OCI and Docker) and Helm charts. Other layers, such as
-// in-toto attestations, are scanned as one file.
+// image layers (OCI, Docker and containerd) and Helm charts. Such a layer
+// fails to scan if it is no tar archive. Other layers, such as in-toto
+// attestations, are scanned as one file unless their content is a tar
+// archive.
 func isTar(mt types.MediaType) bool {
-	for _, suffix := range []string{".tar", ".tar+gzip", ".tar+zstd", ".tar.gzip"} {
+	for _, suffix := range []string{".tar", ".tar+gzip", ".tar+zstd", ".tar.gzip", ".tar.zstd"} {
 		if strings.HasSuffix(string(mt), suffix) {
 			return true
 		}

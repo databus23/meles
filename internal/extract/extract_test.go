@@ -2,10 +2,12 @@ package extract
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -308,4 +310,50 @@ func sparseHeader(t *testing.T, name string, size int64) []byte {
 	}
 	copy(b[148:], fmt.Sprintf("%06o\x00 ", sum))
 	return b
+}
+
+// StartsWithTar tells a tar archive by its first header, whatever its
+// extended headers, and leaves the content to be read.
+func TestStartsWithTar(t *testing.T) {
+	archive := func(h *tar.Header) []byte {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		h.Typeflag, h.Mode = tar.TypeReg, 0o644
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	notTar := bytes.Repeat([]byte("{}"), 1024)
+	broken := archive(&tar.Header{Name: "a"})
+	broken[148]++ // checksum
+	tests := []struct {
+		name    string
+		content []byte
+		want    bool
+	}{
+		{"tar", archive(&tar.Header{Name: "a"}), true},
+		{"pax header", archive(&tar.Header{Name: "a", PAXRecords: map[string]string{"comment": strings.Repeat("x", 1024)}, Format: tar.FormatPAX}), true},
+		{"gnu long name", archive(&tar.Header{Name: strings.Repeat("d/", 600) + "a", Format: tar.FormatGNU}), true},
+		{"old gnu sparse", sparseHeader(t, "a", 1), true},
+		{"json", notTar, false},
+		{"shorter than a header", []byte(`{"_type":"https://in-toto.io/Statement/v1"}`), false},
+		{"empty", nil, false},
+		{"zero blocks", make([]byte, 1024), false},
+		{"wrong checksum", broken, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := bufio.NewReader(bytes.NewReader(tc.content))
+			if got := StartsWithTar(r); got != tc.want {
+				t.Errorf("StartsWithTar = %v, want %v", got, tc.want)
+			}
+			if rest, _ := io.ReadAll(r); !bytes.Equal(rest, tc.content) {
+				t.Errorf("read %d of %d bytes after StartsWithTar", len(rest), len(tc.content))
+			}
+		})
+	}
 }

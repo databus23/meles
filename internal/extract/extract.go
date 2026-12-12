@@ -6,6 +6,8 @@ package extract
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -28,6 +30,8 @@ var ErrMaxFileSize = errors.New("larger than max file size")
 const (
 	whiteoutPrefix = ".wh."
 	opaqueMarker   = ".wh..wh..opq"
+	// blockSize is the size of a tar header block.
+	blockSize = 512
 )
 
 // Limits protect against tar bombs and oversized files.
@@ -212,6 +216,21 @@ func newLayer() *Layer {
 // skippedMaxFileSize is a file at p that is larger than lim.MaxFileSize.
 func skippedMaxFileSize(p string, size int64, lim Limits, sum string) Skipped {
 	return Skipped{Path: p, Size: size, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: sum}
+}
+
+// StartsWithTar reports whether r starts with a valid tar header, so that a
+// tar archive is walked whatever the media type of its layer. It peeks at
+// the first block and leaves r unread.
+func StartsWithTar(r *bufio.Reader) bool {
+	block, err := r.Peek(blockSize)
+	if err != nil {
+		return false
+	}
+	// The header checksum is checked before anything past the block is
+	// read: running out of data means that the first header is valid and
+	// is an extended (PAX or GNU) header whose content follows.
+	_, err = tar.NewReader(bytes.NewReader(block)).Next()
+	return err == nil || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Blob reads the uncompressed layer r that is no archive, such as an in-toto
