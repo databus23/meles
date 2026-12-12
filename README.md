@@ -93,6 +93,7 @@ Kubernetes: [docs/getting-started.md](docs/getting-started.md).
   still found, with the layer that added it and the one that deleted it.
 - **All platforms** of a multi-arch image are scanned by default: an amd64 CI
   runner would otherwise miss malware in the arm64 variant.
+- OCI artifacts such as Helm charts and attestations are scanned too.
 - No Docker socket: images are pulled straight from the registry.
 - Scanning is done by ClamAV's `clamd` over its socket protocol. meles does not
   link against libclamav and stays Apache-2.0 licensed.

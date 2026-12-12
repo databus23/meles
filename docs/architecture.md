@@ -35,6 +35,17 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   `deleted` (removed in a later layer, but shipped).
 - **All platforms** of an image index by default. A layer shared by several
   platforms is scanned once. Every finding names its platform.
+- **OCI artifacts** other than images, such as Helm charts and BuildKit
+  attestations: tar layers are walked like image layers, any other layer
+  is scanned as one file, reported at the path `/(layer content)`. A layer
+  is a tar layer if its media type ends in `.tar`, `.tar+gzip`,
+  `.tar+zstd`, `.tar.gzip` or `.tar.zstd` (and then fails to scan if it is
+  no tar archive), or if its content starts with a valid tar header. `--max-file-size` applies to it as to a file. An
+  artifact config has no `rootfs.diff_ids`, so its layers are identified
+  by their blob digest alone, which is verified while read.
+  Index entries with the platform `unknown` (attestations) are still
+  skipped when an index is scanned; they are scanned when their own
+  manifest digest is.
 - **Layer cache.** Results are kept per layer digest, engine and signature
   database version; base layers are scanned once. Layers with files that
   clamd refused are not cached, so they are scanned again.

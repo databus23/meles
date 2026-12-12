@@ -5,7 +5,9 @@
 package scan
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/movray/meles/internal/engine"
@@ -194,29 +197,44 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 			if err != nil {
 				return fmt.Errorf("%s: list layers: %w", p.Platform, err)
 			}
-			createdBy, err := history(p)
+			cf, err := p.Image.ConfigFile()
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: read config: %w", p.Platform, err)
 			}
+			createdBy := history(cf)
+			// The config of an OCI artifact such as a Helm chart has no
+			// rootfs.diff_ids: its layers are identified by the blob digest,
+			// which is verified when the layer is read.
+			withDiffIDs := len(cf.RootFS.DiffIDs) > 0
 			plats[pi].results = make([]*layerResult, len(layers))
 			plats[pi].layers = make([]LayerReport, len(layers))
 			for li, l := range layers {
-				diffID, err := l.DiffID()
-				if err != nil {
-					return fmt.Errorf("%s: layer %d diffID: %w", p.Platform, li+1, err)
-				}
 				digest, err := l.Digest()
 				if err != nil {
 					return fmt.Errorf("%s: layer %d digest: %w", p.Platform, li+1, err)
 				}
-				lr := LayerReport{Index: li + 1, DiffID: diffID.String(), Digest: digest.String()}
+				lr := LayerReport{Index: li + 1, Digest: digest.String()}
+				var diffID v1.Hash
+				if withDiffIDs {
+					if diffID, err = l.DiffID(); err != nil {
+						return fmt.Errorf("%s: layer %d diffID: %w", p.Platform, li+1, err)
+					}
+					lr.DiffID = diffID.String()
+				}
 				if li < len(createdBy) {
 					lr.CreatedBy = createdBy[li]
 				}
+				mt, err := l.MediaType()
+				if err != nil {
+					return fmt.Errorf("%s: layer %d media type: %w", p.Platform, li+1, err)
+				}
+				tar := isTar(mt)
 				// The key includes the blob digest: the diffID comes from the
 				// image config and is only trusted once the layer was read
-				// and verified against it.
-				key := cacheKey(digest.String(), diffID.String(), version, s.Limits)
+				// and verified against it. A blob that is no tar archive is
+				// read as one file, or fails if its media type says tar, so
+				// the same blob may give two results.
+				key := cacheKey(lr.Digest, lr.DiffID, tar, version, s.Limits)
 				res, cached := s.Cache.get(key)
 				if !cached {
 					res, cached = fresh[key]
@@ -226,8 +244,8 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 						progress(Progress{Platform: p.Platform, Layer: li + 1, Layers: len(layers)})
 					}
 					res = &layerResult{}
-					if err := s.walkLayer(gctx, l, diffID, res, jobs); err != nil {
-						return fmt.Errorf("%s: layer %d (%s): %w", p.Platform, li+1, diffID, err)
+					if err := s.walkLayer(gctx, l, diffID, tar, res, jobs); err != nil {
+						return fmt.Errorf("%s: layer %d (%s): %w", p.Platform, li+1, cmp.Or(lr.DiffID, lr.Digest), err)
 					}
 					fresh[key] = res
 					log.Debug("layer read", "platform", p.Platform, "layer", li+1, "files", res.meta.Files)
@@ -282,6 +300,14 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 	return rep, nil
 }
 
+// byteCounter counts the bytes written to it.
+type byteCounter int64
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	*c += byteCounter(len(p))
+	return len(p), nil
+}
+
 // scanFile scans one queued file on *sess, opening the session first if
 // needed, and records the result in the file's layer.
 func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob) error {
@@ -292,14 +318,17 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		}
 	}
 	// The hash of flagged and skipped files lets ignore rules name exactly
-	// that content. Streamed files are hashed while they are read.
+	// that content. Streamed files are hashed and counted while they are
+	// read: the size of a layer that is no archive is not known before.
 	var r io.Reader
 	streamHash := sha256.New()
+	var streamed byteCounter
 	if j.stream != nil {
-		r = io.TeeReader(j.stream, streamHash)
+		r = io.TeeReader(j.stream, io.MultiWriter(streamHash, &streamed))
 	} else {
 		r = bytes.NewReader(j.data)
 	}
+	// sum and size are only valid once sum read the rest of the file.
 	sum := func() (string, error) {
 		if j.stream == nil {
 			h := sha256.Sum256(j.data)
@@ -311,20 +340,40 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 		}
 		return hex.EncodeToString(streamHash.Sum(nil)), nil
 	}
+	size := func() int64 {
+		if j.size < 0 {
+			return int64(streamed)
+		}
+		return j.size
+	}
 	er := &errReader{r: r}
 	r = er
 	sig, err := (*sess).Scan(ctx, r)
-	if errors.Is(err, engine.ErrTooLarge) {
-		// Not scanned, like a file above MaxFileSize. The engine dropped
-		// the session; the next file gets a new one.
+	cutOff := errors.Is(er.err, extract.ErrMaxFileSize)
+	tooLarge := errors.Is(err, engine.ErrTooLarge)
+	if cutOff || tooLarge {
+		// The stream was cut off, or the engine refused it and dropped the
+		// session: the next file gets a new one.
 		(*sess).Close()
 		*sess = nil
+	}
+	if cutOff {
+		// The content of a layer that is no archive is over MaxFileSize;
+		// extract.Blob reports it as skipped.
+		return nil
+	}
+	if tooLarge {
+		// Not scanned, like a file above MaxFileSize.
 		h, err := sum()
+		if errors.Is(err, extract.ErrMaxFileSize) {
+			// Reported by extract.Blob, as above.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 		j.res.mu.Lock()
-		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: j.size, Reason: "refused by the engine as too large (clamd: StreamMaxLength below --max-file-size)", Signature: extract.SigEngineTooBig, SHA256: h})
+		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "refused by the engine as too large (clamd: StreamMaxLength below --max-file-size)", Signature: extract.SigEngineTooBig, SHA256: h})
 		j.res.mu.Unlock()
 		return nil
 	}
@@ -344,19 +393,22 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	j.res.mu.Lock()
 	defer j.res.mu.Unlock()
 	if strings.HasPrefix(sig, limitSignaturePrefix) {
-		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: j.size, Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
+		j.res.limited = append(j.res.limited, extract.Skipped{Path: j.path, Size: size(), Reason: "engine limit exceeded (" + sig + ")", Signature: sig, SHA256: h})
 	} else {
 		j.res.hits = append(j.res.hits, hit{j.path, sig, h})
 	}
 	return nil
 }
 
-// walkLayer reads layer l and queues its files. It returns once all files
+// walkLayer reads layer l and queues its files: as a tar archive if tar is
+// set or its content starts with a tar header, else as one file. It returns once all files
 // are queued, not when they are scanned (except streamed large files). It reads the layer to the end, so
 // that the blob digest is verified, and checks the uncompressed content
-// against diffID from the image config.
-func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res *layerResult, jobs chan<- scanJob) error {
-	if diffID.Algorithm != "sha256" {
+// against diffID from the image config, unless diffID is the zero Hash
+// because the config has none.
+func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar bool, res *layerResult, jobs chan<- scanJob) error {
+	withDiffID := diffID != v1.Hash{}
+	if withDiffID && diffID.Algorithm != "sha256" {
 		return fmt.Errorf("unsupported diffID algorithm %q", diffID.Algorithm)
 	}
 	rc, err := l.Uncompressed()
@@ -365,17 +417,24 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 	}
 	defer rc.Close()
 	h := sha256.New()
-	r := io.TeeReader(rc, h)
-	meta, err := extract.Walk(r, s.Limits, func(f extract.File) error {
+	r := bufio.NewReader(io.TeeReader(rc, h))
+	tar = tar || extract.StartsWithTar(r)
+	queue := func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size}
 		if f.Size > bufferLimit {
 			job.stream, job.done = f.Content, make(chan error, 1)
 		} else {
-			data, err := io.ReadAll(f.Content)
+			// A file of unknown size (-1) is only read into memory if it
+			// ends within bufferLimit.
+			data, err := io.ReadAll(io.LimitReader(f.Content, bufferLimit+1))
 			if err != nil {
 				return fmt.Errorf("read %s: %w", f.Path, err)
 			}
-			job.data, job.size = data, int64(len(data))
+			if len(data) > bufferLimit {
+				job.stream, job.done = io.MultiReader(bytes.NewReader(data), f.Content), make(chan error, 1)
+			} else {
+				job.data, job.size = data, int64(len(data))
+			}
 		}
 		select {
 		case jobs <- job:
@@ -388,13 +447,19 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, res
 		// The worker reads from the layer: wait until it is done. It always
 		// answers, and quickly once ctx is cancelled.
 		return <-job.done
-	})
+	}
+	var meta *extract.Layer
+	if tar {
+		meta, err = extract.Walk(r, s.Limits, queue)
+	} else {
+		meta, err = extract.Blob(r, s.Limits, queue)
+	}
 	if err != nil {
 		return err
 	}
-	// Walk read to the end, so go-containerregistry has verified the blob
-	// digest at EOF.
-	if got := hex.EncodeToString(h.Sum(nil)); got != diffID.Hex {
+	// Walk and Blob read to the end, so go-containerregistry has verified
+	// the blob digest at EOF.
+	if got := hex.EncodeToString(h.Sum(nil)); withDiffID && got != diffID.Hex {
 		return fmt.Errorf("content does not match diffID (got sha256:%s)", got)
 	}
 	res.meta = meta
@@ -447,17 +512,27 @@ func buildPlatformReport(p source.PlatformImage, layers []LayerReport, results [
 	return pr
 }
 
-// history returns the CreatedBy instruction of each non-empty layer.
-func history(p source.PlatformImage) ([]string, error) {
-	cf, err := p.Image.ConfigFile()
-	if err != nil {
-		return nil, fmt.Errorf("%s: read config: %w", p.Platform, err)
+// isTar reports whether a layer of media type mt is a tar archive, as are
+// image layers (OCI, Docker and containerd) and Helm charts. Such a layer
+// fails to scan if it is no tar archive. Other layers, such as in-toto
+// attestations, are scanned as one file unless their content is a tar
+// archive.
+func isTar(mt types.MediaType) bool {
+	for _, suffix := range []string{".tar", ".tar+gzip", ".tar+zstd", ".tar.gzip", ".tar.zstd"} {
+		if strings.HasSuffix(string(mt), suffix) {
+			return true
+		}
 	}
+	return false
+}
+
+// history returns the CreatedBy instruction of each non-empty layer.
+func history(cf *v1.ConfigFile) []string {
 	var out []string
 	for _, h := range cf.History {
 		if !h.EmptyLayer {
 			out = append(out, h.CreatedBy)
 		}
 	}
-	return out, nil
+	return out
 }

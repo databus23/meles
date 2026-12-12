@@ -67,6 +67,63 @@ func TestRealClamdStreamsLargeFile(t *testing.T) {
 	}
 }
 
+// TestRealClamdAttestation scans an OCI artifact shaped like a BuildKit
+// attestation: an empty config and layers that are no tar archive.
+func TestRealClamdAttestation(t *testing.T) {
+	c := realClamd(t)
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	img, err := testimage.Attestation(`{"_type":"https://in-toto.io/Statement/v1"}`, testimage.EICAR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Push("attestation", img); err != nil {
+		t.Fatal(err)
+	}
+
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 2, Source: source.Options{Insecure: true}}
+	rep, err := s.Scan(context.Background(), reg.Ref("attestation"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != extract.BlobPath || f[0].Layer != 2 || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+		t.Errorf("findings = %+v, complete = %v", f, rep.Complete)
+	}
+}
+
+// TestRealClamdBlobOverMaxFileSize cuts off the stream of a layer that is
+// no tar archive at the max file size: the next layer is still scanned.
+func TestRealClamdBlobOverMaxFileSize(t *testing.T) {
+	c := realClamd(t)
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	img, err := testimage.Attestation(strings.Repeat("meles", bufferLimit), testimage.EICAR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Push("attestation", img); err != nil {
+		t.Fatal(err)
+	}
+
+	// One worker, so that the second layer goes through the same session.
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 2 * bufferLimit}, Concurrency: 1, Source: source.Options{Insecure: true}}
+	rep, err := s.Scan(context.Background(), reg.Ref("attestation"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, sk := rep.Findings(), rep.Skipped()
+	if len(f) != 1 || f[0].Layer != 2 || len(sk) != 1 || sk[0].Layer != 1 || sk[0].Signature != extract.SigMaxFileSize || sk[0].Size != 5*bufferLimit {
+		t.Errorf("findings = %+v, skipped = %+v", f, sk)
+	}
+}
+
 // TestRealClamdYaraRules needs a clamd with the default YARA rules
 // (MELES_TEST_YARA=1): a match carries the rule's author and license.
 func TestRealClamdYaraRules(t *testing.T) {

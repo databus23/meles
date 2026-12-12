@@ -76,6 +76,6 @@ func (r *layerResult) paths() int {
 	return len(r.meta.Entries) + len(r.meta.Whiteouts) + len(r.meta.Opaques) + len(r.meta.Skipped) + len(r.hits) + len(r.limited)
 }
 
-func cacheKey(digest, diffID string, v engine.Version, lim extract.Limits) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%d", digest, diffID, v.Engine, v.Signatures, lim.MaxFileSize)
+func cacheKey(digest, diffID string, tar bool, v engine.Version, lim extract.Limits) string {
+	return fmt.Sprintf("%s|%s|%t|%s|%s|%d", digest, diffID, tar, v.Engine, v.Signatures, lim.MaxFileSize)
 }

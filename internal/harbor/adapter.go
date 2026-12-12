@@ -370,8 +370,12 @@ func (a *Adapter) toReport(art Artifact, rep *scan.Report) *VulnerabilityReport 
 		if f.Status != scan.StatusPresent {
 			desc += fmt.Sprintf(" The file was %s in layer %d but is still shipped with the image and can be restored from layer %d.", f.Status, f.HiddenByLayer, f.Layer)
 		}
-		attrs := map[string]any{"kind": "malware", "platform": f.Platform, "layer": f.Layer, "diffID": f.DiffID,
+		attrs := map[string]any{"kind": "malware", "platform": f.Platform, "layer": f.Layer,
 			"status": f.Status, "sha256": f.SHA256, "createdBy": f.CreatedBy}
+		// OCI artifacts that are no image have no diffIDs.
+		if f.DiffID != "" {
+			attrs["diffID"] = f.DiffID
+		}
 		var links []string
 		if f.Rule != nil {
 			// The Detection Rule License requires the rule author with every match.

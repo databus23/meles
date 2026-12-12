@@ -42,8 +42,16 @@ func newEnv(t *testing.T, configure func(*Config)) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(reg.Close)
+	// An OCI artifact that is no image: an attestation without diffIDs.
+	attestation, err := testimage.Attestation(testimage.EICAR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Push("attestation", attestation); err != nil {
+		t.Fatal(err)
+	}
 	e := &env{t: t, reg: reg, digests: map[string]string{}, engine: &fake.Engine{}}
-	for _, c := range []string{"clean", "eicar-whiteout"} {
+	for _, c := range []string{"clean", "eicar-whiteout", "attestation"} {
 		ref, err := name.ParseReference(reg.Ref(c), name.Insecure)
 		if err != nil {
 			t.Fatal(err)
@@ -209,6 +217,28 @@ func TestAdapterReportsEngine(t *testing.T) {
 			}
 			if want := (engine.Version{Engine: "fake", Signatures: "27450", Raw: "fake/27450"}); r.VendorAttributes.Meles.Engine != want {
 				t.Errorf("engine = %+v, want %+v in %s", r.VendorAttributes.Meles.Engine, want, out)
+			}
+		})
+	}
+}
+
+// A finding in a layer without a diffID, as in OCI artifacts that are no
+// image, carries no diffID attribute.
+func TestAdapterFindingDiffID(t *testing.T) {
+	e := newEnv(t, nil)
+	for _, tt := range []struct {
+		image      string
+		wantDiffID bool
+	}{{"eicar-whiteout", true}, {"attestation", false}} {
+		t.Run(tt.image, func(t *testing.T) {
+			status, out := e.scan(e.scanRequest(tt.image, "robot$scanner", "pw"))
+			r := report(t, out)
+			if status != http.StatusOK || len(r.Vulnerabilities) != 1 {
+				t.Fatalf("%d %s", status, out)
+			}
+			attrs, _ := r.Vulnerabilities[0].VendorAttributes["meles"].(map[string]any)
+			if _, ok := attrs["diffID"]; ok != tt.wantDiffID {
+				t.Errorf("vendor attributes %v, want diffID: %v", attrs, tt.wantDiffID)
 			}
 		})
 	}

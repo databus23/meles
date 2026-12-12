@@ -6,10 +6,13 @@ package extract
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"math"
 	"path"
@@ -20,9 +23,15 @@ import (
 // A layer that exceeds a hard limit is never reported as clean.
 var ErrLimitExceeded = errors.New("limit exceeded")
 
+// ErrMaxFileSize is returned by the reader of a file of unknown size (see
+// Blob) once it exceeds Limits.MaxFileSize. The file is reported as skipped.
+var ErrMaxFileSize = errors.New("larger than max file size")
+
 const (
 	whiteoutPrefix = ".wh."
 	opaqueMarker   = ".wh..wh..opq"
+	// blockSize is the size of a tar header block.
+	blockSize = 512
 )
 
 // Limits protect against tar bombs and oversized files.
@@ -39,7 +48,8 @@ type Limits struct {
 }
 
 // File is a regular file of a layer. Content is only valid during the
-// callback passed to Walk.
+// callback passed to Walk or Blob. Size is -1 for the content of a layer
+// that is no archive: it is only known once the content was read.
 type File struct {
 	Path    string
 	Size    int64
@@ -58,6 +68,10 @@ const (
 // TrailingDataPath stands for the data after the end of a tar archive, which
 // is no file and has no path of its own.
 const TrailingDataPath = "/(data after the end of the archive)"
+
+// BlobPath stands for the content of a layer that is no archive, which has
+// no path of its own.
+const BlobPath = "/(layer content)"
 
 // Skipped is a file that was not scanned.
 type Skipped struct {
@@ -109,7 +123,7 @@ type Layer struct {
 func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 	cr := &countingReader{r: r}
 	tr := tar.NewReader(cr)
-	l := &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}}
+	l := newLayer()
 	// expanded counts the declared size of all files. It can exceed the bytes
 	// read: sparse files expand to far more than the layer holds.
 	var expanded int64
@@ -184,7 +198,7 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 			if err != nil {
 				return nil, fmt.Errorf("read %s: %w", p, err)
 			}
-			l.Skipped = append(l.Skipped, Skipped{Path: p, Size: h.Size, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: sum})
+			l.Skipped = append(l.Skipped, skippedMaxFileSize(p, h.Size, lim, sum))
 			continue
 		}
 		if err := fn(File{Path: p, Size: h.Size, Content: tr}); err != nil {
@@ -192,6 +206,96 @@ func Walk(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
 		}
 		l.Files++
 	}
+}
+
+// newLayer returns an empty Layer.
+func newLayer() *Layer {
+	return &Layer{Entries: map[string]bool{}, Whiteouts: map[string]bool{}, Opaques: map[string]bool{}, Hidden: map[string]bool{}}
+}
+
+// skippedMaxFileSize is a file at p that is larger than lim.MaxFileSize.
+func skippedMaxFileSize(p string, size int64, lim Limits, sum string) Skipped {
+	return Skipped{Path: p, Size: size, Reason: fmt.Sprintf("larger than max file size (%d bytes)", lim.MaxFileSize), Signature: SigMaxFileSize, SHA256: sum}
+}
+
+// StartsWithTar reports whether r starts with a valid tar header, so that a
+// tar archive is walked whatever the media type of its layer. It peeks at
+// the first block and leaves r unread.
+func StartsWithTar(r *bufio.Reader) bool {
+	block, err := r.Peek(blockSize)
+	if err != nil {
+		return false
+	}
+	// The header checksum is checked before anything past the block is
+	// read: running out of data means that the first header is valid and
+	// is an extended (PAX or GNU) header whose content follows.
+	_, err = tar.NewReader(bytes.NewReader(block)).Next()
+	return err == nil || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// Blob reads the uncompressed layer r that is no archive, such as an in-toto
+// attestation, and passes its whole content to fn as one file at BlobPath.
+// Its size is only known once read: reading File.Content fails with
+// ErrMaxFileSize beyond lim.MaxFileSize, and Blob then reports the content
+// as skipped. Like Walk, Blob reads r to the end.
+func Blob(r io.Reader, lim Limits, fn func(File) error) (*Layer, error) {
+	b := &blobReader{r: r, h: sha256.New(), lim: lim}
+	err := fn(File{Path: BlobPath, Size: -1, Content: b})
+	if errors.Is(b.err, ErrLimitExceeded) {
+		return nil, b.err
+	}
+	tooLarge := errors.Is(b.err, ErrMaxFileSize)
+	if err != nil && !tooLarge {
+		return nil, err
+	}
+	// The rest is read for the hash of the content and so that the caller
+	// can verify the layer.
+	b.lim.MaxFileSize, b.err = 0, nil
+	if _, err := io.Copy(io.Discard, b); err != nil {
+		if errors.Is(err, ErrLimitExceeded) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	// BlobPath is no entry: it must not hide the content of another
+	// layer that is no archive.
+	l := newLayer()
+	l.Bytes = b.n
+	if tooLarge {
+		l.Skipped = append(l.Skipped, skippedMaxFileSize(BlobPath, b.n, lim, hex.EncodeToString(b.h.Sum(nil))))
+	} else {
+		l.Files = 1
+	}
+	return l, nil
+}
+
+// blobReader counts and hashes the content of a layer that is no archive
+// and enforces the limits on it. Once a limit is exceeded, it keeps
+// returning that error.
+type blobReader struct {
+	r   io.Reader
+	h   hash.Hash
+	lim Limits
+	n   int64
+	err error
+}
+
+func (b *blobReader) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
+	n, err := b.r.Read(p)
+	b.n += int64(n)
+	b.h.Write(p[:n])
+	switch {
+	case b.lim.MaxLayerSize > 0 && b.n > b.lim.MaxLayerSize:
+		b.err = fmt.Errorf("larger than %d bytes: %w", b.lim.MaxLayerSize, ErrLimitExceeded)
+	case b.lim.MaxFileSize > 0 && b.n > b.lim.MaxFileSize:
+		b.err = ErrMaxFileSize
+	default:
+		return n, err
+	}
+	return n, b.err
 }
 
 // trailingData reads what follows the end of the archive. Zero padding is

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/movray/meles/internal/engine/fake"
 	"github.com/movray/meles/internal/extract"
@@ -331,5 +334,264 @@ func TestScanLocalInput(t *testing.T) {
 	}
 	if rep.Ref != "docker.io/acme/app:1" || rep.Input != dir || rep.Platforms[0].Layers[1].CreatedBy == "" {
 		t.Errorf("ref %q, input %q, layers %+v", rep.Ref, rep.Input, rep.Platforms[0].Layers)
+	}
+}
+
+// OCI artifacts other than images have no rootfs.diff_ids in their config:
+// their layers are identified by the blob digest.
+func TestScanArtifacts(t *testing.T) {
+	chart, err := testimage.TarGzip(map[string]string{
+		"/mychart/Chart.yaml":           "apiVersion: v2\nname: mychart\nversion: 0.1.0\n",
+		"/mychart/templates/eicar.yaml": testimage.EICAR(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	eicarTar, err := testimage.Tar(map[string]string{"/opt/eicar.com": testimage.EICAR()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eicarTarZstd := zw.EncodeAll(eicarTar, nil)
+	eicarTarGzip, err := testimage.TarGzip(map[string]string{"/opt/eicar.com": testimage.EICAR()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eicar := []byte(testimage.EICAR())
+	eicarSum := sha256.Sum256(eicar)
+	eicarDiffID := "sha256:" + hex.EncodeToString(eicarSum[:])
+	otherDiffID := "sha256:" + strings.Repeat("0", 64)
+	// imageConfig is the config of an image with diffIDs.
+	imageConfig := func(diffIDs ...string) string {
+		b, err := json.Marshal(v1.ConfigFile{RootFS: v1.RootFS{Type: "layers", DiffIDs: hashes(t, diffIDs)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	inToto := []testimage.ArtifactLayer{{MediaType: "application/vnd.in-toto+json", Content: eicar}}
+
+	tests := []struct {
+		name       string
+		configType types.MediaType
+		config     string
+		layers     []testimage.ArtifactLayer
+		want       []string
+		wantDiffID string
+		wantErr    string
+	}{
+		{"helm chart", "application/vnd.cncf.helm.config.v1+json", `{"name":"mychart","version":"0.1.0"}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.cncf.helm.chart.content.v1.tar+gzip", Content: chart}},
+			[]string{"/mychart/templates/eicar.yaml present"}, "", ""},
+		{"uncompressed tar", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.oci.image.layer.v1.tar", Content: eicarTar}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		{"zstd tar", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.oci.image.layer.v1.tar+zstd", Content: eicarTarZstd}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		// A layer that is no tar archive is scanned as one file.
+		{"attestation", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{
+				{MediaType: "application/vnd.in-toto+json", Content: []byte(`{"_type":"https://in-toto.io/Statement/v1"}`)},
+				{MediaType: "application/vnd.in-toto+json", Content: eicar},
+			},
+			[]string{"/(layer content) present"}, "", ""},
+		// A tar archive is walked whatever its media type, so that its
+		// findings name the file.
+		{"tar of another media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/octet-stream", Content: eicarTar}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		{"gzip tar of another media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/octet-stream", Content: eicarTarGzip}},
+			[]string{"/opt/eicar.com present"}, "", ""},
+		// A layer whose media type says tar is never scanned as one file:
+		// if it is no tar archive, the scan fails.
+		{"no tar of a docker zstd tar media type", "application/vnd.oci.empty.v1+json", `{}`,
+			[]testimage.ArtifactLayer{{MediaType: "application/vnd.docker.image.rootfs.diff.tar.zstd", Content: zw.EncodeAll(eicar, nil)}},
+			nil, "", "read tar"},
+		// A config with diffIDs is trusted only once the layer matches it,
+		// whatever the layer is.
+		{"diffID of a layer that is no tar archive", "application/vnd.oci.image.config.v1+json", imageConfig(eicarDiffID),
+			inToto, []string{"/(layer content) present"}, eicarDiffID, ""},
+		{"wrong diffID", "application/vnd.oci.image.config.v1+json", imageConfig(otherDiffID),
+			inToto, nil, "", "content does not match diffID"},
+		{"diffIDs in the wrong count", "application/vnd.oci.image.config.v1+json", imageConfig(eicarDiffID, otherDiffID),
+			inToto, nil, "", "mismatched fs layers"},
+	}
+	s := newScanner(&fake.Engine{}, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := testimage.BuildArtifact(tt.configType, []byte(tt.config), tt.layers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Push("artifact", img); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("findings = %v, want %v", got, tt.want)
+			}
+			for _, l := range rep.Platforms[0].Layers {
+				if l.DiffID != tt.wantDiffID || l.Digest == "" {
+					t.Errorf("layer %+v, want a digest and diffID %q", l, tt.wantDiffID)
+				}
+			}
+		})
+	}
+}
+
+func hashes(t *testing.T, ss []string) []v1.Hash {
+	t.Helper()
+	var out []v1.Hash
+	for _, s := range ss {
+		h, err := v1.NewHash(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// A layer whose media type says tar is read as tar, never answered from
+// the cache by the same blob read as one file under another media type.
+func TestScanCacheByMediaType(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	s := newScanner(&fake.Engine{}, NewCache(100))
+	for _, tt := range []struct {
+		mediaType types.MediaType
+		want      []string
+		wantErr   string
+	}{
+		{"application/octet-stream", []string{"/(layer content) present"}, ""},
+		{"application/vnd.oci.image.layer.v1.tar", nil, "read tar"},
+		{"application/octet-stream", []string{"/(layer content) present"}, ""},
+	} {
+		img, err := testimage.BuildArtifact("application/vnd.oci.empty.v1+json", []byte(`{}`),
+			[]testimage.ArtifactLayer{{MediaType: tt.mediaType, Content: []byte(testimage.EICAR())}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := reg.Push("artifact", img); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := s.Scan(context.Background(), reg.Ref("artifact"), source.PlatformFilter{}, nil)
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("%s: err = %v, want %q", tt.mediaType, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+			t.Errorf("%s: findings = %v, want %v", tt.mediaType, got, tt.want)
+		}
+	}
+}
+
+// The size of a layer that is no tar archive is only known once it was read:
+// the limits apply to it all the same.
+func TestScanBlobLimits(t *testing.T) {
+	reg, err := testimage.Serve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	small := strings.Repeat("a", 200) + testimage.EICAR()
+	big := strings.Repeat("a", 2*bufferLimit) + testimage.EICAR()
+	tests := []struct {
+		name    string
+		content string
+		limits  extract.Limits
+		engine  *fake.Engine
+		want    []string
+		// wantSkipped is the signature of the one skipped file, if any.
+		wantSkipped string
+		wantErr     error
+	}{
+		{"in memory within max file size", small, extract.Limits{MaxFileSize: 1000}, &fake.Engine{}, []string{"/(layer content) present"}, "", nil},
+		{"in memory over max file size", small, extract.Limits{MaxFileSize: 100}, &fake.Engine{}, nil, extract.SigMaxFileSize, nil},
+		{"streamed within max file size", big, extract.Limits{MaxFileSize: 4 * bufferLimit}, &fake.Engine{}, []string{"/(layer content) present"}, "", nil},
+		{"streamed over max file size", big, extract.Limits{MaxFileSize: bufferLimit + 1}, &fake.Engine{}, nil, extract.SigMaxFileSize, nil},
+		{"refused by the engine", big, extract.Limits{MaxFileSize: 4 * bufferLimit}, &fake.Engine{MaxSize: bufferLimit}, nil, extract.SigEngineTooBig, nil},
+		// The rest of a refused stream is read for its hash: it may turn
+		// out to be over the max file size.
+		{"refused by the engine over max file size", big, extract.Limits{MaxFileSize: bufferLimit * 3 / 2}, &fake.Engine{MaxSize: bufferLimit}, nil, extract.SigMaxFileSize, nil},
+		{"over max layer size", small, extract.Limits{MaxLayerSize: 100}, &fake.Engine{}, nil, "", extract.ErrLimitExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			img, err := testimage.Attestation(tt.content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := reg.Push("blob", img); err != nil {
+				t.Fatal(err)
+			}
+			s := newScanner(tt.engine, nil)
+			s.Limits = tt.limits
+			rep, err := s.Scan(context.Background(), reg.Ref("blob"), source.PlatformFilter{}, nil)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := findings(rep); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("findings = %v, want %v", got, tt.want)
+			}
+			// Flagged and skipped content carries its size and the hash of
+			// all of it, for ignore rules.
+			sum := sha256.Sum256([]byte(tt.content))
+			for _, f := range rep.Findings() {
+				if f.SHA256 != hex.EncodeToString(sum[:]) {
+					t.Errorf("finding %s: sha256 %q", f.Path, f.SHA256)
+				}
+			}
+			skipped := rep.Skipped()
+			if tt.wantSkipped == "" {
+				if len(skipped) != 0 || !rep.Complete {
+					t.Errorf("skipped = %+v, complete = %v", skipped, rep.Complete)
+				}
+				return
+			}
+			if len(skipped) != 1 || rep.Complete {
+				t.Fatalf("skipped = %+v, complete = %v, want one skipped file", skipped, rep.Complete)
+			}
+			sk := skipped[0]
+			if sk.Path != extract.BlobPath || sk.Signature != tt.wantSkipped || sk.Size != int64(len(tt.content)) || sk.SHA256 != hex.EncodeToString(sum[:]) {
+				t.Errorf("skipped %+v", sk)
+			}
+		})
 	}
 }

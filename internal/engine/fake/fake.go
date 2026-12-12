@@ -66,6 +66,13 @@ func (s session) Scan(ctx context.Context, r io.Reader) (string, error) {
 	if s.e.Err != nil {
 		return "", s.e.Err
 	}
+	s.e.mu.Lock()
+	maxSize := s.e.MaxSize
+	s.e.mu.Unlock()
+	// Like clamd, stop reading a stream once it is over MaxSize.
+	if maxSize > 0 {
+		r = io.LimitReader(r, int64(maxSize)+1)
+	}
 	b, err := io.ReadAll(r)
 	if err != nil {
 		return "", err
@@ -77,9 +84,6 @@ func (s session) Scan(ctx context.Context, r io.Reader) (string, error) {
 			return "", ctx.Err()
 		}
 	}
-	s.e.mu.Lock()
-	maxSize := s.e.MaxSize
-	s.e.mu.Unlock()
 	if maxSize > 0 && len(b) > maxSize {
 		return "", fmt.Errorf("fake: size limit exceeded: %w", engine.ErrTooLarge)
 	}
