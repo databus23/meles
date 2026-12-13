@@ -3,6 +3,65 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## v0.7.0
+
+OCI artifacts other than images (Helm charts, attestations, OS images)
+are scanned, so is the config blob of every image, and filesystem and disk
+images inside an image are no longer passed as clean: squashfs images are
+unpacked and their files scanned, the other formats are reported as
+skipped.
+
+### Upgrade
+
+- Apply `charts/meles/crds/` before `helm upgrade` (Helm does not update
+  CRDs); only descriptions changed.
+- The server, the operator and the Harbor adapter get a new volume at
+  `/spool` for unpacking squashfs images: an emptyDir with
+  `scan.spool.sizeLimit` (default `5Gi`), or a generic ephemeral volume
+  with `scan.spool.ephemeralVolume.size` and `.storageClassName` on nodes
+  with little local disk. `scan.spool.maxSize: "0"` turns unpacking off.
+- **Results change**, also for images scanned before:
+  - Images that carry a filesystem or disk image (KubeVirt containerDisks,
+    VM disks, boot images) are `Incomplete` instead of `Clean`, unless the
+    image is squashfs and is unpacked. Accept trusted ones with an ignore
+    rule on their `sha256`. With the scan gate in `enforce` mode, such pods
+    are held until then.
+  - OCI artifacts that ended in an error (Helm charts, BuildKit
+    attestations, artifacts without `rootfs.diff_ids`) now get a verdict.
+  - Every platform counts one more file, the config, and a finding in it
+    has layer `0` and the path `/(config)` (`config` in the table, SARIF,
+    Harbor and the web UI).
+
+### Added
+
+- OCI artifacts: layers without `rootfs.diff_ids` are identified by their
+  verified blob digest; a layer that is no tar archive is scanned as one
+  file at `/(layer content)`. A layer is walked as tar if its media type
+  says so or its content starts with a tar header (#38, by Fabian Ruff).
+- The config blob of every image and artifact is scanned as one file; it
+  is parsed only if its media type is an image config, so an artifact
+  config need not be JSON (#40).
+- Filesystem and disk images are recognised by their magic numbers, as
+  files in a layer and as layers, also inside gzip, xz, zstd or bzip2:
+  squashfs, EROFS, cramfs, ext2/3/4, XFS, btrfs, ReiserFS, NTFS, FAT,
+  qcow2, VMDK, VHD, VHDX, VDI, Android sparse images and GPT/MBR disks.
+  clamd unpacks none of them (checked with ClamAV 1.4.7). Their raw bytes
+  are still scanned, and they are reported as skipped
+  (`meles.Unsupported.FilesystemImage`). ISO 9660, which clamd reads, is
+  not reported (#42).
+- squashfs images are unpacked with go-diskfs and their files scanned one
+  by one, reported as `/vm/rootfs.sqsh!/etc/shadow`, also when the image
+  is larger than `--max-file-size`. New flags `--spool-dir` and
+  `--max-spool-size` (default `4G`); an image that does not fit is
+  reported as skipped (`meles.Limits.MaxSpoolSize`). squashfs with lz4 is
+  not read yet and reported as skipped (#43).
+- The Harbor adapter reports the engine and signature version on every
+  report, also a clean one (#36, by Fabian Ruff).
+
+### Fixed
+
+- Built with Go 1.26.12 and `golang.org/x/net` 0.64.0, as v0.6.1.
+
 ## v0.6.1
 
 Security release: no new features, no change in behaviour.
