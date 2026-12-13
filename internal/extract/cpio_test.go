@@ -20,7 +20,7 @@ const bzip2Cpio = "425a6839314159265359fba3ae4700002d7f804c1808002800fdc03624140
 // regular files and "name dir" for directories.
 func cpioEntries(b []byte) ([]string, error) {
 	var out []string
-	err := WalkCpio(bytes.NewReader(b), func(e CpioEntry) error {
+	err := WalkCpio(bytes.NewReader(b), 0, func(e CpioEntry) error {
 		if !e.Regular {
 			out = append(out, e.Name+" other")
 			return nil
@@ -96,7 +96,7 @@ func xz0(t *testing.T) []byte { return xzc(t, []byte(strings.Repeat("no archive 
 func TestWalkCpioCallback(t *testing.T) {
 	in := testimage.Cpio(map[string]string{"/a": "aaaa", "/b": "bbbbbbb", "/c": "c"})
 	var names []string
-	err := WalkCpio(bytes.NewReader(in), func(e CpioEntry) error {
+	err := WalkCpio(bytes.NewReader(in), 0, func(e CpioEntry) error {
 		names = append(names, e.Name)
 		return nil
 	})
@@ -105,7 +105,7 @@ func TestWalkCpioCallback(t *testing.T) {
 	}
 
 	stop := errors.New("stop")
-	err = WalkCpio(bytes.NewReader(in), func(e CpioEntry) error {
+	err = WalkCpio(bytes.NewReader(in), 0, func(e CpioEntry) error {
 		if e.Name == "b" {
 			return stop
 		}
@@ -123,5 +123,42 @@ func TestWalkCpioLongName(t *testing.T) {
 	_, err := cpioEntries([]byte(h))
 	if err == nil || !strings.Contains(err.Error(), "name") {
 		t.Errorf("err = %v, want an error on the name size", err)
+	}
+}
+
+// cpioRaw is a newc entry with a body of size zero bytes, whatever its
+// mode: a directory with a body is no regular file, its content is read
+// all the same.
+func cpioRaw(name string, mode, size int) []byte {
+	h := fmt.Sprintf("070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X", 1, mode, 0, 0, 1, 0, size, 0, 0, 0, 0, len(name)+1, 0)
+	b := append([]byte(h), name...)
+	b = append(b, 0)
+	b = append(b, make([]byte, pad4(int64(len(b))))...)
+	return append(b, make([]byte, size+int(pad4(int64(size))))...)
+}
+
+// Everything WalkCpio decompresses counts against its limit, also what it
+// does not pass on: bodies of directories and zero padding, which compress
+// to almost nothing. Uncompressed input is as large as it is.
+func TestWalkCpioLimit(t *testing.T) {
+	trailer := testimage.Cpio(nil)
+	main := testimage.Cpio(map[string]string{"/a": "aaaa"})
+	tests := []struct {
+		name    string
+		in      []byte
+		wantErr bool
+	}{
+		{"within the limit", xzc(t, main), false},
+		{"directory with a large body", xzc(t, cat(cpioRaw("d", 0o040755, 1<<20), trailer)), true},
+		{"zero padding in a compressed segment", xzc(t, cat(main, make([]byte, 1<<20))), true},
+		{"uncompressed zero padding", cat(main, make([]byte, 1<<20)), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := WalkCpio(bytes.NewReader(tt.in), 64<<10, func(CpioEntry) error { return nil })
+			if tt.wantErr != errors.Is(err, ErrLimitExceeded) {
+				t.Errorf("err = %v, want limit exceeded: %v", err, tt.wantErr)
+			}
+		})
 	}
 }

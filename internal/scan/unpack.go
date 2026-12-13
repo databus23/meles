@@ -159,7 +159,12 @@ func (w *imageWalk) walk(format string) (err error) {
 func (w *imageWalk) walkCpio() error {
 	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, 1)
 	var queued error
-	err := extract.WalkCpio(io.NewSectionReader(w.f, 0, w.f.Size()), func(e extract.CpioEntry) error {
+	// --max-layer-size also bounds what is decompressed and not scanned
+	// (bodies of directories, padding).
+	err := extract.WalkCpio(io.NewSectionReader(w.f, 0, w.f.Size()), w.s.Limits.MaxLayerSize, func(e extract.CpioEntry) error {
+		if queued = w.ctx.Err(); queued != nil {
+			return queued
+		}
 		if queued = w.countEntry(); queued != nil {
 			return queued
 		}

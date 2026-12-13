@@ -28,7 +28,8 @@ const maxWrapperWindow = 64 << 20
 // DetectImage returns the name of the filesystem or disk image format that
 // head, the start of a file, belongs to, such as "squashfs" or "ext4 in
 // gzip", or "" for none. clamd reads none of these formats: it would see
-// the image as one opaque file. ISO 9660 images, which clamd does read,
+// the image as one opaque file. It reads a cpio archive, but not the
+// archives that follow it in an initramfs. ISO 9660 images, which clamd does read,
 // are not reported, also with a partition table (isohybrid). An image in a
 // gzip, xz, zstd or bzip2 wrapper is found by decompressing its start.
 func DetectImage(head []byte) string {

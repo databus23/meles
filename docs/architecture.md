@@ -68,7 +68,8 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   sparse images, disks with a GPT or MBR partition table and cpio archives
   in the newc format (initramfs), also inside
   gzip, xz, zstd or bzip2 (the first 72 KiB are decompressed to look). clamd
-  reads none of them: it would scan such a file as one opaque blob, and a
+  reads none of them (of an initramfs, only the first cpio archive): it
+  would scan such a file as one opaque blob, and a
   disk with malware in it would pass as clean. meles still sends the raw
   bytes to clamd, which finds what is stored uncompressed, and reports the
   file as skipped (`meles.Unsupported.FilesystemImage`), so the report is
@@ -124,7 +125,8 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   another (checked with ClamAV 1.4.7), so the files of the main archive
   would pass as clean. meles walks all of them and scans each file as
   `/boot/initrd.img!/usr/bin/sh`, through the spool and with the limits of
-  the images above. One it cannot read through (lz4 or lzma compression,
+  the images above; `--max-layer-size` also bounds the bytes decompressed,
+  with directory bodies and padding that hold no file. One it cannot read through (lz4 or lzma compression,
   data after a compressed archive, data that is no archive, an archive
   that is cut off) is scanned as a whole and reported as skipped.
 - **Limits** against tar and zip bombs: total size per layer, size per file,

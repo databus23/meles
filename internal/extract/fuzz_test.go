@@ -159,9 +159,8 @@ func FuzzHiddenBy(f *testing.F) {
 }
 
 // FuzzWalkCpio feeds arbitrary bytes to WalkCpio. Whatever the input, it
-// must not panic or pass more content than an entry's size, and on
-// success every byte of the input belongs to an archive: nothing after
-// the last archive goes unread.
+// must not panic or pass more content than an entry's size, and input
+// without an archive is an error, never an empty initramfs.
 func FuzzWalkCpio(f *testing.F) {
 	early := testimage.Cpio(map[string]string{"/kernel/x86/microcode/GenuineIntel.bin": "ucode"})
 	main := testimage.Cpio(map[string]string{"/usr/bin/tool": "binary", "/init": "#!/bin/sh\n"})
@@ -172,7 +171,7 @@ func FuzzWalkCpio(f *testing.F) {
 	f.Add(append(bytes.Clone(early), gz(f, main)...))
 	f.Add(append(bytes.Clone(main), "after the end of the archive"...))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		err := WalkCpio(bytes.NewReader(data), func(e CpioEntry) error {
+		err := WalkCpio(bytes.NewReader(data), 1<<22, func(e CpioEntry) error {
 			n, err := io.Copy(io.Discard, e.Content)
 			if n > e.Size {
 				t.Fatalf("%s: %d bytes of content, size %d", e.Name, n, e.Size)

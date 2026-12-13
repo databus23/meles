@@ -46,12 +46,14 @@ func (e callbackError) Unwrap() error { return e.err }
 // microcode followed by the compressed main archive. It calls fn for every
 // entry. A compressed segment is read to the end of r. Anything else is
 // an error: data that is no such archive, data after a compressed segment,
-// an archive without its trailer or cut off, so that no content is passed
-// over unread. An error of fn is returned unchanged.
-func WalkCpio(r io.Reader, fn func(CpioEntry) error) error {
+// an archive without its trailer or cut off, so that no file is passed
+// over. At most max bytes are decompressed (0: no limit), counting
+// all of them, also bodies of directories and padding that fn is not
+// passed. An error of fn is returned unchanged.
+func WalkCpio(r io.Reader, max int64, fn func(CpioEntry) error) error {
 	cr := &countingReader{r: r}
 	br := bufio.NewReader(cr)
-	err := walkCpioSegments(br, func() int64 { return cr.n - int64(br.Buffered()) }, true, fn)
+	err := walkCpioSegments(br, func() int64 { return cr.n - int64(br.Buffered()) }, max, true, fn)
 	var ce callbackError
 	if errors.As(err, &ce) {
 		return ce.err
@@ -60,8 +62,9 @@ func WalkCpio(r io.Reader, fn func(CpioEntry) error) error {
 }
 
 // walkCpioSegments walks the segments of br, whose offset pos returns. A
-// compressed segment is only looked into if compressed is set.
-func walkCpioSegments(br *bufio.Reader, pos func() int64, compressed bool, fn func(CpioEntry) error) error {
+// compressed segment is only looked into if compressed is set, and at
+// most max bytes of it are decompressed.
+func walkCpioSegments(br *bufio.Reader, pos func() int64, max int64, compressed bool, fn func(CpioEntry) error) error {
 	found := false
 	for {
 		if err := skipZeros(br); errors.Is(err, io.EOF) {
@@ -86,8 +89,11 @@ func walkCpioSegments(br *bufio.Reader, pos func() int64, compressed bool, fn fu
 			return fmt.Errorf("unknown data at offset %d", start)
 		}
 		dcr := &countingReader{r: dr}
+		if max > 0 {
+			dcr.r = &maxReader{r: dr, left: max}
+		}
 		dbr := bufio.NewReader(dcr)
-		if err := walkCpioSegments(dbr, func() int64 { return dcr.n - int64(dbr.Buffered()) }, false, fn); err != nil {
+		if err := walkCpioSegments(dbr, func() int64 { return dcr.n - int64(dbr.Buffered()) }, 0, false, fn); err != nil {
 			return fmt.Errorf("%s segment at offset %d: %w", name, start, err)
 		}
 		if _, err := br.Peek(1); !errors.Is(err, io.EOF) {
@@ -198,6 +204,21 @@ func (e *exactReader) Read(p []byte) (int, error) {
 			return n, io.ErrUnexpectedEOF
 		}
 		err = nil
+	}
+	return n, err
+}
+
+// maxReader fails with ErrLimitExceeded once more than left bytes were
+// read from r.
+type maxReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (m *maxReader) Read(p []byte) (int, error) {
+	n, err := m.r.Read(p)
+	if m.left -= int64(n); m.left < 0 {
+		return n, fmt.Errorf("decompressed more than the maximum: %w", ErrLimitExceeded)
 	}
 	return n, err
 }
