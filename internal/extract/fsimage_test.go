@@ -42,7 +42,7 @@ func mbrEntry(status, typ byte, start, size uint32) string {
 	return string(e)
 }
 
-func gz(t *testing.T, b []byte) []byte {
+func gz(t testing.TB, b []byte) []byte {
 	var buf bytes.Buffer
 	w := gzip.NewWriter(&buf)
 	w.Write(b)
@@ -103,6 +103,9 @@ func TestDetectImage(t *testing.T) {
 		{"GPT", header(map[int]string{446: mbrEntry(0, 0xee, 1, 1000), 510: "\x55\xaa", 512: "EFI PART"}), "GPT disk"},
 		{"GPT with 4 KiB sectors", header(map[int]string{4096: "EFI PART"}), "GPT disk"},
 		{"MBR", header(map[int]string{446: mbrEntry(0x80, 0x83, 2048, 32768), 510: "\x55\xaa"}), "MBR disk"},
+		{"cpio", header(map[int]string{0: "070701"}), "cpio"},
+		{"cpio with checksums", header(map[int]string{0: "070702"}), "cpio"},
+		{"cpio in xz", xzc(t, header(map[int]string{0: "070701"})), "cpio in xz"},
 		{"ext4 in gzip", gz(t, ext4), "ext4 in gzip"},
 		{"ext4 in xz", xzc(t, ext4), "ext4 in xz"},
 		{"ext4 in zstd", zst(t, ext4), "ext4 in zstd"},
@@ -116,6 +119,9 @@ func TestDetectImage(t *testing.T) {
 		{"zeros", make([]byte, DetectPeek), ""},
 		{"short", []byte("hsq"), ""},
 		{"ELF", elf, ""},
+		// The old cpio formats, which the kernel does not unpack and clamd
+		// reads.
+		{"cpio odc", header(map[int]string{0: "070707"}), ""},
 		{"text in gzip", gz(t, bytes.Repeat([]byte("hello "), 1000)), ""},
 		{"truncated gzip", gz(t, ext4)[:5], ""},
 		{"boot signature alone", header(map[int]string{510: "\x55\xaa"}), ""},
