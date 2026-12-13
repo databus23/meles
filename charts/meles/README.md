@@ -12,6 +12,10 @@ as Falco; it replaces neither.
 - **Every layer is scanned separately.** A file that a later layer deletes
   (whiteout) still ships with the image and is still found, with the layer
   that added it and the one that deleted it.
+- **Looks inside what an image carries:** squashfs, ext4 and FAT images and
+  partitioned disks (VM disks, boot images) are unpacked and their files
+  scanned one by one. OCI artifacts such as Helm charts and attestations are
+  scanned too.
 - **Findings are traceable:** signature, file, layer digest, Dockerfile
   instruction, platform, and the author of the YARA rule.
 - **Never falsely clean:** a file that could not be scanned makes the result
@@ -41,7 +45,8 @@ clamd. Every component can be turned off.
 ## Install
 
 Requirements: cluster admin for the CRDs, a default StorageClass, about 2 GB
-of free memory on a node (clamd keeps the signatures in memory).
+of free memory on a node (clamd keeps the signatures in memory) and up to
+5 GiB of local disk per scanning pod for unpacking images (`scan.spool.*`).
 
 ```sh
 kubectl create namespace meles
@@ -85,6 +90,7 @@ the [Kubernetes section of the README](https://github.com/movray/meles#kubernete
 | `server.httpRoute.*`, `server.ingress.*` | off | expose the UI (Gateway API or Ingress) |
 | `server.clusterReports.ignore` | `false` | create ignore rules from the web UI |
 | `scan.maxFileSize` | `768M` | larger files are skipped and make the result `Incomplete` |
+| `scan.spool.maxSize` | `4G` | disk space for unpacking filesystem and disk images; `0` turns it off |
 | `scan.registryMirrors` | `[]` | pull through a mirror first, e.g. a Harbor proxy cache |
 | `yara.defaultRules` | `true` | the chart's YARA rules |
 | `yara.extra` | `[]` | own YARA rules from ConfigMaps |
