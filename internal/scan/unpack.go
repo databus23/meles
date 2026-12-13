@@ -360,10 +360,9 @@ func (w *imageWalk) queueRaw(p string, start, n int64) error {
 		w.res.unpacked++
 		w.res.mu.Unlock()
 	}
-	job := scanJob{res: w.res, path: p, size: n, stream: r, done: make(chan error, 1), outer: w.outer}
-	if p == w.outer {
-		job.outer = ""
-	}
+	// Raw bytes share the status of the file of the layer, as the files
+	// of the image do, also in an image in an image.
+	job := scanJob{res: w.res, path: p, size: n, stream: r, done: make(chan error, 1), outer: w.shared.layerPath}
 	select {
 	case w.jobs <- job:
 	case <-w.ctx.Done():
