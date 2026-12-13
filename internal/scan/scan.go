@@ -486,7 +486,7 @@ func (s *Scanner) scanConfig(ctx context.Context, img v1.Image, version engine.V
 				// The config is stored uncompressed: its digest is the
 				// hash of its content.
 				SHA256: desc.Digest.Hex}}}
-		} else if res.meta, err = extract.Blob(bytes.NewReader(raw), extract.ConfigPath, s.Limits, s.queueFiles(ctx, res, jobs, 0)); err != nil {
+		} else if res.meta, err = extract.Blob(bytes.NewReader(raw), extract.ConfigPath, s.Limits, s.queueFiles(ctx, res, jobs, nil)); err != nil {
 			return nil, rep, nil, err
 		}
 		fresh[key] = res
@@ -563,7 +563,7 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 	h := sha256.New()
 	r := bufio.NewReaderSize(io.TeeReader(rc, h), extract.DetectPeek)
 	tar = tar || extract.StartsWithTar(r)
-	queue := s.queueFiles(ctx, res, jobs, 0)
+	queue := s.queueFiles(ctx, res, jobs, nil)
 	var meta *extract.Layer
 	switch {
 	case tar:
@@ -572,7 +572,7 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 		// An image layer, such as an OS image, is unpacked whatever its
 		// size: its files are scanned one by one.
 		cr := &countReader{r: r}
-		if err = s.unpack(ctx, res, jobs, extract.BlobPath, s.blobImage(r), cr); err == nil {
+		if err = s.unpack(ctx, res, jobs, nil, extract.BlobPath, s.blobImage(r), cr); err == nil {
 			meta = extract.BlobLayer(cr.n)
 		}
 	default:
@@ -592,9 +592,11 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 
 // queueFiles returns a function that queues a file of res for the workers.
 // A file above bufferLimit is streamed: the function then returns once the
-// worker has read it. At depth 0 a squashfs image is unpacked if the
-// Scanner has a spool; files unpacked from it are queued at depth 1.
-func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob, depth int) func(extract.File) error {
+// worker has read it. in is the image the files were unpacked from, nil
+// for files of the layer. An image among them is unpacked if the Scanner
+// has a spool, up to maxUnpackDepth.
+func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob, in *imageWalk) func(extract.File) error {
+	nest := in == nil || in.depth < maxUnpackDepth
 	return func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size, outer: f.Outer}
 		if f.Size > bufferLimit {
@@ -603,8 +605,8 @@ func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- 
 			// as far as it goes; the error comes back when it is read.
 			head, _ := br.Peek(extract.DetectPeek)
 			job.image = extract.DetectImage(head)
-			if depth == 0 && s.unpackable(job.image) {
-				return s.unpack(ctx, res, jobs, f.Path, job.image, br)
+			if nest && s.unpackable(job.image) {
+				return s.unpack(ctx, res, jobs, in, f.Path, job.image, br)
 			}
 			job.stream, job.done = br, make(chan error, 1)
 		} else {
@@ -616,8 +618,8 @@ func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- 
 			}
 			job.image = extract.DetectImage(data[:min(len(data), extract.DetectPeek)])
 			rest := io.MultiReader(bytes.NewReader(data), f.Content)
-			if depth == 0 && s.unpackable(job.image) {
-				return s.unpack(ctx, res, jobs, f.Path, job.image, rest)
+			if nest && s.unpackable(job.image) {
+				return s.unpack(ctx, res, jobs, in, f.Path, job.image, rest)
 			}
 			if len(data) > bufferLimit {
 				job.stream, job.done = rest, make(chan error, 1)
@@ -655,7 +657,7 @@ func (s *Scanner) unpackLarge(ctx context.Context, res *layerResult, jobs chan<-
 		if !s.unpackable(format) {
 			return false, nil
 		}
-		return true, s.unpack(ctx, res, jobs, f.Path, format, br)
+		return true, s.unpack(ctx, res, jobs, nil, f.Path, format, br)
 	}
 }
 
