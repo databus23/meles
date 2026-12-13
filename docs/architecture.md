@@ -73,16 +73,21 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   disk with malware in it would pass as clean. meles still sends the raw
   bytes to clamd, which finds what is stored uncompressed, and reports the
   file as skipped (`meles.Unsupported.FilesystemImage`), so the report is
-  incomplete, unless meles unpacks the format (squashfs, ext4, FAT,
+  incomplete, unless meles unpacks the format (squashfs, EROFS, ext4, FAT,
   partitioned disks and initramfs, below). ISO 9660, which clamd unpacks itself, is not reported, also
   with a partition table (isohybrid). Checked with ClamAV 1.4.7 and an EICAR
   hash signature, which only matches a file clamd extracted. A wrapper whose
   dictionary or window is over 64 MiB is not looked into. Unpacking a
   format needs a stable, maintained Go library; formats without one are
   only recognised.
-- **squashfs, ext4 and FAT images and partitioned disks (GPT, MBR) are
-  unpacked** with go-diskfs (pure Go): a file in a layer or a whole layer
-  (an OS image). On a disk, the filesystem of each partition is unpacked as
+- **squashfs, EROFS, ext4 and FAT images and partitioned disks (GPT, MBR)
+  are unpacked** with go-diskfs (pure Go): a file in a layer or a whole
+  layer (an OS image). go-diskfs reads EROFS compressed or not (lz4,
+  MicroLZMA), with a compressed pcluster of at most 1 MiB that decompresses
+  to at most 12 MiB, as Linux reads it; zstd, deflate and partial
+  compressed references (`-Ededupe`) are not supported, so such an image is
+  scanned as a whole and reported as skipped. On a disk, the filesystem of
+  each partition is unpacked as
   `/vm/disk.img!p1/etc/shadow`; a partition without a filesystem meles reads
   (a boot loader, swap) is scanned as a whole; a partition with a
   recognised format meles does not unpack (XFS, btrfs, ...) is scanned as a

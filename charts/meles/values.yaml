@@ -26,13 +26,13 @@ scan:
   # protects against tar bombs. Layers are streamed, so a higher value costs
   # time, not memory. Machine learning images can need more than the default.
   maxLayerSize: 4G
-  # squashfs, ext4 and FAT images, partitioned disks and initramfs archives
-  # (a file in a layer or a whole layer, such as an OS image) are unpacked
-  # and their files scanned one by one. The server, the operator and the
-  # Harbor adapter copy them into a spool volume at /spool first. An
+  # squashfs, EROFS, ext4 and FAT images, partitioned disks and initramfs
+  # archives (a file in a layer or a whole layer, such as an OS image) are
+  # unpacked and their files scanned one by one. The server, the operator
+  # and the Harbor adapter copy them into a spool volume at /spool first. An
   # image that does not fit is reported as skipped, never clean. Other
-  # filesystem and disk images (EROFS, XFS, qcow2, ...) are recognised but
-  # not unpacked: skipped as well.
+  # filesystem and disk images (XFS, qcow2, ...) are recognised but not
+  # unpacked: skipped as well.
   spool:
     # Disk space for those copies, shared by all scans of a pod; "0" turns
     # unpacking off.

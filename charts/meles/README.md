@@ -12,8 +12,8 @@ as Falco; it replaces neither.
 - **Every layer is scanned separately.** A file that a later layer deletes
   (whiteout) still ships with the image and is still found, with the layer
   that added it and the one that deleted it.
-- **Looks inside what an image carries:** squashfs, ext4 and FAT images and
-  partitioned disks (VM disks, boot images) are unpacked and their files
+- **Looks inside what an image carries:** squashfs, EROFS, ext4 and FAT
+  images and partitioned disks (VM disks, boot images) are unpacked and their files
   scanned one by one. OCI artifacts such as Helm charts and attestations are
   scanned too.
 - **Findings are traceable:** signature, file, layer digest, Dockerfile

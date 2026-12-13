@@ -49,7 +49,7 @@ func (f *scanFlags) register(fs *pflag.FlagSet) {
 	fs.Var(&f.maxFileSize, "max-file-size", "skip and report files larger than this, at most 2047M (ClamAV's limit); keep it at or below clamd's StreamMaxLength and MaxFileSize")
 	fs.Var(&f.maxLayerSize, "max-layer-size", "fail on layers larger than this (uncompressed)")
 	fs.IntVar(&f.maxFiles, "max-files", 500000, "fail on layers with more entries than this")
-	fs.StringVar(&f.spoolDir, "spool-dir", "", "directory for temporary copies of images that are unpacked: squashfs, ext4, FAT, partitioned disks, initramfs (default: $TMPDIR)")
+	fs.StringVar(&f.spoolDir, "spool-dir", "", "directory for temporary copies of images that are unpacked: squashfs, EROFS, ext4, FAT, partitioned disks, initramfs (default: $TMPDIR)")
 	fs.Var(&f.maxSpoolSize, "max-spool-size", "disk space for those copies, shared by all scans of the process; an image that does not fit is reported as skipped (0 = never unpack them)")
 	fs.BoolVar(&f.insecure, "insecure-registry", false, "allow plain HTTP registries")
 	fs.StringSliceVar(&f.mirrors, "registry-mirror", nil, "pull a registry's images from a mirror first, e.g. docker.io=harbor.example.com/dockerhub (a Harbor proxy cache project); repeatable or comma-separated; the registry itself is the fallback")
