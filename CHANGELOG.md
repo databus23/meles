@@ -3,6 +3,55 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## v0.8.0
+
+ext4 and FAT images and disks with a GPT or MBR partition table inside an
+image are unpacked and their files scanned one by one, like squashfs
+images since v0.7.0. No new dependency: the readers come from go-diskfs,
+which meles already uses for squashfs.
+
+### Upgrade
+
+- Nothing to apply: no CRD or chart value changed.
+- **Results change**, also for images scanned before:
+  - Images that carry an ext4 or FAT image or a partitioned disk (VM
+    disks, boot images) were `Incomplete` in v0.7.0. They now get a
+    verdict on the files inside: `Clean`, or `Infected` if a file inside
+    matches a signature. With the scan gate in `enforce` mode, pods that
+    were held only because of such an image are released once their image
+    is rescanned with v0.8.0.
+  - The files of these images use the spool volume (`scan.spool.*`): a
+    large disk image that does not fit is reported as skipped
+    (`meles.Limits.MaxSpoolSize`), as before for squashfs.
+  - Ignore rules on the `sha256` of such an image, added for v0.7.0, are
+    no longer needed once it is unpacked; they do not cover a finding
+    inside it, which carries the `sha256` of the file inside. Remove them.
+
+### Added
+
+- ext4 and FAT12/16/32 images and GPT and MBR disks are unpacked. On a
+  disk, the filesystem of each partition is unpacked as
+  `/vm/disk.img!p1/etc/shadow`. A partition without a filesystem meles
+  reads (a boot loader, swap) is scanned as a whole; a partition with a
+  recognised format meles does not unpack (XFS, btrfs, ...) is scanned as
+  a whole and reported as skipped. The bytes outside all partitions, which
+  no filesystem shows but the image ships, are scanned too: the boot area
+  as `/vm/disk.img!/(boot area)`, each gap after the first partition
+  (alignment, free space, the backup GPT) as
+  `/vm/disk.img!/(gap at <offset>)`, trimmed to the span that is not zero.
+  `--max-files` and `--max-layer-size` count over all partitions of a
+  disk (#47).
+
+### Known limitations
+
+- ext4 is read only with metadata checksums, the mke2fs default since
+  2016. ext2, ext3 and older ext4 images are scanned as a whole and
+  reported as skipped.
+- squashfs with lz4 compression is still reported as skipped; the fix is
+  proposed upstream in go-diskfs (diskfs/go-diskfs#476).
+- EROFS, XFS, btrfs, qcow2 and the other recognised formats stay
+  recognised only.
+
 ## v0.7.0
 
 OCI artifacts other than images (Helm charts, attestations, OS images)
