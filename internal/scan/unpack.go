@@ -61,9 +61,13 @@ func fsKind(format string) string {
 
 func isDisk(format string) bool { return format == "GPT disk" || format == "MBR disk" }
 
+// isCpio reports whether format is a cpio archive, such as an initramfs,
+// also in a wrapper.
+func isCpio(format string) bool { return format == "cpio" || strings.HasPrefix(format, "cpio in ") }
+
 // unpackable reports whether a file of format image is unpacked.
 func (s *Scanner) unpackable(image string) bool {
-	return s.Spool != nil && (fsKind(image) != "" || isDisk(image))
+	return s.Spool != nil && (fsKind(image) != "" || isDisk(image) || isCpio(image))
 }
 
 // errUnpack wraps an error of the image itself (corrupt, unsupported, over
@@ -144,7 +148,30 @@ func (w *imageWalk) walk(format string) (err error) {
 	if isDisk(format) {
 		return w.walkDisk()
 	}
+	if isCpio(format) {
+		return w.walkCpio()
+	}
 	return w.walkFS(fsKind(format), w.f.Size(), 0, w.outer+innerSep)
+}
+
+// walkCpio queues the regular files of all cpio archives of an initramfs
+// (extract.WalkCpio) as p!/path.
+func (w *imageWalk) walkCpio() error {
+	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, 1)
+	var queued error
+	err := extract.WalkCpio(io.NewSectionReader(w.f, 0, w.f.Size()), func(e extract.CpioEntry) error {
+		if queued = w.countEntry(); queued != nil {
+			return queued
+		}
+		if e.Regular {
+			queued = w.queueFile(inner, w.outer+innerSep, e.Name, e.Size, e.Content)
+		}
+		return queued
+	})
+	if err != nil && err != queued {
+		return &errUnpack{err}
+	}
+	return err
 }
 
 // walkDisk queues the files of each partition's filesystem as pN/path.
@@ -364,14 +391,13 @@ func (w *imageWalk) walkFS(kind string, size, start int64, prefix string) error 
 	if err != nil {
 		return &errUnpack{err}
 	}
-	s := w.s
-	inner := s.queueFiles(w.ctx, w.res, w.jobs, 1)
+	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, 1)
 	return iofs.WalkDir(adaptFS{fsys}, ".", func(name string, d iofs.DirEntry, err error) error {
 		if err != nil {
 			return &errUnpack{err}
 		}
-		if w.entries++; s.Limits.MaxFiles > 0 && w.entries > s.Limits.MaxFiles {
-			return &errUnpack{fmt.Errorf("more than %d entries", s.Limits.MaxFiles)}
+		if err := w.countEntry(); err != nil {
+			return err
 		}
 		// The FAT reader reports the root itself as a file.
 		if name == "." || !d.Type().IsRegular() {
@@ -381,39 +407,54 @@ func (w *imageWalk) walkFS(kind string, size, start int64, prefix string) error 
 		if err != nil {
 			return &errUnpack{err}
 		}
-		n := info.Size()
-		if n < 0 {
-			return &errUnpack{fmt.Errorf("%s: negative size", name)}
-		}
-		if w.expanded += n; s.Limits.MaxLayerSize > 0 && w.expanded > s.Limits.MaxLayerSize {
-			return &errUnpack{fmt.Errorf("files larger than %d bytes together", s.Limits.MaxLayerSize)}
-		}
-		fp := strings.TrimSuffix(prefix, "/") + path.Join("/", name)
 		fh, err := fsys.Open(name)
 		if err != nil {
 			return &errUnpack{err}
 		}
 		defer fh.Close()
-		content := &safeReader{r: fh, name: name}
-		if s.Limits.MaxFileSize > 0 && n > s.Limits.MaxFileSize {
-			sum, err := hashAll(content)
-			if err != nil {
-				return &errUnpack{err}
-			}
-			w.res.mu.Lock()
-			w.res.limited = append(w.res.limited, extract.Skipped{Path: fp, Size: n,
-				Reason:    fmt.Sprintf("larger than max file size (%d bytes)", s.Limits.MaxFileSize),
-				Signature: extract.SigMaxFileSize, SHA256: sum})
-			w.res.mu.Unlock()
-			return nil
+		return w.queueFile(inner, prefix, name, info.Size(), fh)
+	})
+}
+
+// countEntry counts an entry of the image against --max-files.
+func (w *imageWalk) countEntry() error {
+	if w.entries++; w.s.Limits.MaxFiles > 0 && w.entries > w.s.Limits.MaxFiles {
+		return &errUnpack{fmt.Errorf("more than %d entries", w.s.Limits.MaxFiles)}
+	}
+	return nil
+}
+
+// queueFile queues the regular file name of n bytes in the image with its
+// content at prefix/name, or reports it as skipped over the maximum file
+// size. Its size counts against --max-layer-size.
+func (w *imageWalk) queueFile(inner func(extract.File) error, prefix, name string, n int64, content io.Reader) error {
+	s := w.s
+	if n < 0 {
+		return &errUnpack{fmt.Errorf("%s: negative size", name)}
+	}
+	if w.expanded += n; s.Limits.MaxLayerSize > 0 && w.expanded > s.Limits.MaxLayerSize {
+		return &errUnpack{fmt.Errorf("files larger than %d bytes together", s.Limits.MaxLayerSize)}
+	}
+	fp := strings.TrimSuffix(prefix, "/") + path.Join("/", name)
+	content = &safeReader{r: content, name: name}
+	if s.Limits.MaxFileSize > 0 && n > s.Limits.MaxFileSize {
+		sum, err := hashAll(content)
+		if err != nil {
+			return &errUnpack{err}
 		}
 		w.res.mu.Lock()
-		w.res.unpacked++
+		w.res.limited = append(w.res.limited, extract.Skipped{Path: fp, Size: n,
+			Reason:    fmt.Sprintf("larger than max file size (%d bytes)", s.Limits.MaxFileSize),
+			Signature: extract.SigMaxFileSize, SHA256: sum})
 		w.res.mu.Unlock()
-		// An error reading the image comes back as *errUnpack through
-		// safeReader; others (engine, cancel) end the scan.
-		return inner(extract.File{Path: fp, Size: n, Content: content, Outer: w.outer})
-	})
+		return nil
+	}
+	w.res.mu.Lock()
+	w.res.unpacked++
+	w.res.mu.Unlock()
+	// An error reading the image comes back as *errUnpack through
+	// safeReader; others (engine, cancel) end the scan.
+	return inner(extract.File{Path: fp, Size: n, Content: content, Outer: w.outer})
 }
 
 // countReader counts the bytes read from it.
