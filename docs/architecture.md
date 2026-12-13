@@ -65,14 +65,16 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
 - **Filesystem and disk images** inside an image or as a layer are
   recognised by their magic numbers: squashfs, EROFS, cramfs, ext2/3/4,
   XFS, btrfs, ReiserFS, NTFS, FAT, qcow2, VMDK, VHD, VHDX, VDI, Android
-  sparse images and disks with a GPT or MBR partition table, also inside
+  sparse images, disks with a GPT or MBR partition table and cpio archives
+  in the newc format (initramfs), also inside
   gzip, xz, zstd or bzip2 (the first 72 KiB are decompressed to look). clamd
-  reads none of them: it would scan such a file as one opaque blob, and a
+  reads none of them (of an initramfs, only the first cpio archive): it
+  would scan such a file as one opaque blob, and a
   disk with malware in it would pass as clean. meles still sends the raw
   bytes to clamd, which finds what is stored uncompressed, and reports the
   file as skipped (`meles.Unsupported.FilesystemImage`), so the report is
-  incomplete, unless meles unpacks the format (squashfs, ext4, FAT and
-  partitioned disks, below). ISO 9660, which clamd unpacks itself, is not reported, also
+  incomplete, unless meles unpacks the format (squashfs, ext4, FAT,
+  partitioned disks and initramfs, below). ISO 9660, which clamd unpacks itself, is not reported, also
   with a partition table (isohybrid). Checked with ClamAV 1.4.7 and an EICAR
   hash signature, which only matches a file clamd extracted. A wrapper whose
   dictionary or window is over 64 MiB is not looked into. Unpacking a
@@ -114,6 +116,19 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   panics of the library are caught: they mark the image, never end the scan
   or count as clean. Spool files are removed when the image is done (on
   Linux right after they are created, so nothing is left if meles dies).
+- **initramfs (cpio) archives are unpacked**, such as `/boot/initrd.img`
+  in a layer or the initrd layer of an OS image. An initramfs is a sequence
+  of cpio archives in the newc format, each possibly compressed with gzip,
+  xz, zstd or bzip2, with zero padding between them: dracut and
+  mkinitramfs put an early cpio with CPU microcode before the compressed
+  main archive. clamd does not look into a compressed archive that follows
+  another (checked with ClamAV 1.4.7), so the files of the main archive
+  would pass as clean. meles walks all of them and scans each file as
+  `/boot/initrd.img!/usr/bin/sh`, through the spool and with the limits of
+  the images above; `--max-layer-size` also bounds the bytes decompressed,
+  with directory bodies and padding that hold no file. One it cannot read through (lz4 or lzma compression,
+  data after a compressed archive, data that is no archive, an archive
+  that is cut off) is scanned as a whole and reported as skipped.
 - **Limits** against tar and zip bombs: total size per layer, size per file,
   number of files per layer. Paths are checked against traversal (`../`,
   absolute paths, symlinks out of the target). Files above

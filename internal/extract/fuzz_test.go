@@ -7,6 +7,8 @@ import (
 	"path"
 	"strings"
 	"testing"
+
+	"github.com/movray/meles/internal/testimage"
 )
 
 // seeds are layers with the shapes Walk treats specially.
@@ -152,6 +154,32 @@ func FuzzHiddenBy(f *testing.F) {
 		}
 		if j >= len(layers) {
 			t.Fatalf("index %d beyond the layers", j)
+		}
+	})
+}
+
+// FuzzWalkCpio feeds arbitrary bytes to WalkCpio. Whatever the input, it
+// must not panic or pass more content than an entry's size, and input
+// without an archive is an error, never an empty initramfs.
+func FuzzWalkCpio(f *testing.F) {
+	early := testimage.Cpio(map[string]string{"/kernel/x86/microcode/GenuineIntel.bin": "ucode"})
+	main := testimage.Cpio(map[string]string{"/usr/bin/tool": "binary", "/init": "#!/bin/sh\n"})
+	f.Add([]byte{})
+	f.Add(early)
+	f.Add(append(bytes.Clone(early), make([]byte, 512)...))
+	f.Add(append(bytes.Clone(early), main...))
+	f.Add(append(bytes.Clone(early), gz(f, main)...))
+	f.Add(append(bytes.Clone(main), "after the end of the archive"...))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		err := WalkCpio(bytes.NewReader(data), 1<<22, func(e CpioEntry) error {
+			n, err := io.Copy(io.Discard, e.Content)
+			if n > e.Size {
+				t.Fatalf("%s: %d bytes of content, size %d", e.Name, n, e.Size)
+			}
+			return err
+		})
+		if err == nil && len(bytes.Trim(data, "\x00")) == 0 {
+			t.Fatalf("no error for input without an archive")
 		}
 	})
 }

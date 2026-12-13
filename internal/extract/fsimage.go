@@ -28,7 +28,8 @@ const maxWrapperWindow = 64 << 20
 // DetectImage returns the name of the filesystem or disk image format that
 // head, the start of a file, belongs to, such as "squashfs" or "ext4 in
 // gzip", or "" for none. clamd reads none of these formats: it would see
-// the image as one opaque file. ISO 9660 images, which clamd does read,
+// the image as one opaque file. It reads a cpio archive, but not the
+// archives that follow it in an initramfs. ISO 9660 images, which clamd does read,
 // are not reported, also with a partition table (isohybrid). An image in a
 // gzip, xz, zstd or bzip2 wrapper is found by decompressing its start.
 func DetectImage(head []byte) string {
@@ -51,7 +52,12 @@ func DetectImage(head []byte) string {
 // unwrap returns a decompressor for head if it starts like one of the
 // wrappers.
 func unwrap(head []byte) (string, io.Reader) {
-	br := bytes.NewReader(head)
+	return decompress(head, bytes.NewReader(head))
+}
+
+// decompress returns the name of the wrapper and a decompressor of r if
+// head, the start of r, starts like one of the wrappers.
+func decompress(head []byte, br io.Reader) (string, io.Reader) {
 	switch {
 	case bytes.HasPrefix(head, []byte{0x1f, 0x8b}):
 		if zr, err := gzip.NewReader(br); err == nil {
@@ -115,6 +121,10 @@ func detectRaw(head []byte) string {
 		return "squashfs"
 	case at(head, 1024, "\xe2\xe1\xf5\xe0"):
 		return "EROFS"
+	case isCpio(head):
+		// clamd reads a cpio archive, but not one that follows another,
+		// as the compressed main archive of an initramfs does.
+		return "cpio"
 	case at(head, 0, "\x45\x3d\xcd\x28"), at(head, 0, "\x28\xcd\x3d\x45"),
 		at(head, 512, "\x45\x3d\xcd\x28"), at(head, 512, "\x28\xcd\x3d\x45"):
 		return "cramfs"

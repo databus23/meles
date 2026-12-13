@@ -23,7 +23,7 @@ test:
 
 # Each fuzz target of the layer extractor in turn; FUZZTIME per target.
 fuzz:
-	for f in FuzzWalk FuzzWalkEntry FuzzCleanPath FuzzHiddenBy; do \
+	for f in FuzzWalk FuzzWalkEntry FuzzCleanPath FuzzHiddenBy FuzzWalkCpio; do \
 		go test ./internal/extract -run='^$$' -fuzz="^$$f\$$" -fuzztime=$(FUZZTIME) || exit 1; \
 	done
 
