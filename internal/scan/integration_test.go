@@ -171,6 +171,51 @@ func TestRealClamdSquashfs(t *testing.T) {
 	}
 }
 
+// TestRealClamdInitramfs scans an initramfs with an early cpio before the
+// xz-compressed main archive, as an OS image ships it: clamd does not look
+// into the main archive, so EICAR in it is only found once meles unpacks
+// it.
+func TestRealClamdInitramfs(t *testing.T) {
+	c := realClamd(t)
+	early := testimage.Cpio(map[string]string{"/kernel/x86/microcode/GenuineIntel.bin": strings.Repeat("ucode ", 1000)})
+	main := testimage.Cpio(map[string]string{"/usr/bin/eicar.com": testimage.EICAR(), "/etc/padding": strings.Repeat("meles ", 10000)})
+	initrd := append(early, xzCompress(t, main)...)
+	img, err := testimage.BuildArtifact("application/vnd.unknown.config.v1+json", []byte(`{}`),
+		[]testimage.ArtifactLayer{{MediaType: "application/io.gardenlinux.initrd", Content: initrd}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"os": img})
+
+	for _, tt := range []struct {
+		name  string
+		spool *spool.Spool
+		want  string // the path of the finding, or "" for none
+	}{
+		// clamd alone: nothing found, but the report says it is incomplete.
+		{"without a spool", nil, ""},
+		{"unpacked", spool.New(t.TempDir(), 64<<20), "/(layer content)!/usr/bin/eicar.com"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 2, Source: source.Options{Insecure: true}, Spool: tt.spool}
+			rep, err := s.Scan(context.Background(), reg.Ref("os"), source.PlatformFilter{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := rep.Findings()
+			if tt.want == "" {
+				if len(f) != 0 || rep.Complete || len(rep.Skipped()) != 1 || rep.Skipped()[0].Signature != extract.SigFilesystemImage {
+					t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
+				}
+				return
+			}
+			if len(f) != 1 || f[0].Path != tt.want || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+				t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
+			}
+		})
+	}
+}
+
 // TestRealClamdDisk scans a file in the ext4 filesystem of a GPT disk:
 // clamd's EICAR hash signature only matches the file meles unpacked.
 func TestRealClamdDisk(t *testing.T) {
