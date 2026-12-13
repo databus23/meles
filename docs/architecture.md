@@ -71,14 +71,30 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   disk with malware in it would pass as clean. meles still sends the raw
   bytes to clamd, which finds what is stored uncompressed, and reports the
   file as skipped (`meles.Unsupported.FilesystemImage`), so the report is
-  incomplete. ISO 9660, which clamd unpacks itself, is not reported, also
+  incomplete, unless meles unpacks the format (squashfs, ext4, FAT and
+  partitioned disks, below). ISO 9660, which clamd unpacks itself, is not reported, also
   with a partition table (isohybrid). Checked with ClamAV 1.4.7 and an EICAR
   hash signature, which only matches a file clamd extracted. A wrapper whose
   dictionary or window is over 64 MiB is not looked into. Unpacking a
   format needs a stable, maintained Go library; formats without one are
   only recognised.
-- **squashfs images are unpacked** with go-diskfs (pure Go): a file in a
-  layer or a whole layer (an OS image). It needs random access, so the image
+- **squashfs, ext4 and FAT images and partitioned disks (GPT, MBR) are
+  unpacked** with go-diskfs (pure Go): a file in a layer or a whole layer
+  (an OS image). On a disk, the filesystem of each partition is unpacked as
+  `/vm/disk.img!p1/etc/shadow`; a partition without a filesystem meles reads
+  (a boot loader, swap) is scanned as a whole; a partition with a
+  recognised format meles does not unpack (XFS, btrfs, ...) is scanned as a
+  whole and reported as skipped. The bytes outside all partitions are
+  scanned too, since no filesystem shows them but the image ships them and
+  a process can read them from the disk file: the boot area before the
+  first partition as `/vm/disk.img!/(boot area)`, each gap after it
+  (alignment, free space, the backup GPT) as
+  `/vm/disk.img!/(gap at <offset>)`, each from its first to its last byte
+  that is not zero, so that zeroed free space costs no scan and never
+  exceeds `--max-file-size`.
+  go-diskfs reads ext4 with metadata checksums only (the mke2fs default
+  since 2016): ext2, ext3 and older ext4 are scanned as a whole and reported
+  as skipped. An image needs random access, so it
   is first copied into the spool (`--spool-dir`, default `$TMPDIR`; `/spool`
   in the chart), within a budget shared by all scans of the process
   (`--max-spool-size`, default 4G; `0` turns unpacking off). Each file in it
@@ -92,8 +108,9 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   scanned as a whole and reported as skipped. An image that does not fit
   into the spool is reported as skipped (`meles.Limits.MaxSpoolSize`, not
   cached, so it is unpacked once there is room). One that cannot be read
-  (broken, or lz4: go-diskfs reads LZ4 frames instead of the LZ4 blocks of
-  mksquashfs) is scanned as a whole and reported as skipped. Errors and
+  (broken; squashfs with lz4, as go-diskfs reads LZ4 frames instead of the
+  LZ4 blocks of mksquashfs; ext4 without metadata checksums) is scanned as
+  a whole and reported as skipped. Errors and
   panics of the library are caught: they mark the image, never end the scan
   or count as clean. Spool files are removed when the image is done (on
   Linux right after they are created, so nothing is left if meles dies).

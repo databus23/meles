@@ -171,6 +171,31 @@ func TestRealClamdSquashfs(t *testing.T) {
 	}
 }
 
+// TestRealClamdDisk scans a file in the ext4 filesystem of a GPT disk:
+// clamd's EICAR hash signature only matches the file meles unpacked.
+func TestRealClamdDisk(t *testing.T) {
+	c := realClamd(t)
+	disk, err := testimage.Disk("gpt", []testimage.Partition{{FS: "ext4", Files: map[string]string{"/etc/eicar.com": testimage.EICAR()}, Size: 16 << 20}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := testimage.Build([]testimage.Layer{{Files: map[string]string{"/vm/disk.img": string(disk)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"vm": img})
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 64 << 20}, Concurrency: 2, Source: source.Options{Insecure: true},
+		Spool: spool.New(t.TempDir(), 256<<20)}
+	rep, err := s.Scan(context.Background(), reg.Ref("vm"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != "/vm/disk.img!p1/etc/eicar.com" || !rep.Complete {
+		t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
+	}
+}
+
 // TestRealClamdBlobOverMaxFileSize cuts off the stream of a layer that is
 // no tar archive at the max file size: the next layer is still scanned.
 func TestRealClamdBlobOverMaxFileSize(t *testing.T) {

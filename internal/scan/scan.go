@@ -72,8 +72,9 @@ type Scanner struct {
 	Cache  *Cache
 	Source source.Options
 	Logger *slog.Logger
-	// Spool holds images that are unpacked with random access, such as
-	// squashfs. Without one they are reported as skipped.
+	// Spool holds images that are unpacked with random access (squashfs,
+	// ext4, FAT, partitioned disks). Without one they are reported as
+	// skipped.
 	Spool *spool.Spool
 }
 
@@ -530,14 +531,17 @@ func isImageConfig(mt types.MediaType) bool {
 	return mt == "" || mt == types.OCIConfigJSON || mt == types.DockerConfigJSON
 }
 
-// blobImage reports whether the layer content in r, which is no tar
-// archive, is an image to unpack.
-func (s *Scanner) blobImage(r *bufio.Reader) bool {
+// blobImage returns the format of the layer content in r, which is no tar
+// archive, if it is an image to unpack, else "". It only peeks.
+func (s *Scanner) blobImage(r *bufio.Reader) string {
 	if s.Spool == nil {
-		return false
+		return ""
 	}
 	head, _ := r.Peek(extract.DetectPeek)
-	return s.unpackable(extract.DetectImage(head))
+	if f := extract.DetectImage(head); s.unpackable(f) {
+		return f
+	}
+	return ""
 }
 
 // walkLayer reads layer l and queues its files: as a tar archive if tar is
@@ -564,11 +568,11 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 	switch {
 	case tar:
 		meta, err = extract.WalkLarge(r, s.Limits, queue, s.unpackLarge(ctx, res, jobs))
-	case s.blobImage(r):
-		// A squashfs layer, such as an OS image, is unpacked whatever its
+	case s.blobImage(r) != "":
+		// An image layer, such as an OS image, is unpacked whatever its
 		// size: its files are scanned one by one.
 		cr := &countReader{r: r}
-		if err = s.unpack(ctx, res, jobs, extract.BlobPath, cr); err == nil {
+		if err = s.unpack(ctx, res, jobs, extract.BlobPath, s.blobImage(r), cr); err == nil {
 			meta = extract.BlobLayer(cr.n)
 		}
 	default:
@@ -600,7 +604,7 @@ func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- 
 			head, _ := br.Peek(extract.DetectPeek)
 			job.image = extract.DetectImage(head)
 			if depth == 0 && s.unpackable(job.image) {
-				return s.unpack(ctx, res, jobs, f.Path, br)
+				return s.unpack(ctx, res, jobs, f.Path, job.image, br)
 			}
 			job.stream, job.done = br, make(chan error, 1)
 		} else {
@@ -613,7 +617,7 @@ func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- 
 			job.image = extract.DetectImage(data[:min(len(data), extract.DetectPeek)])
 			rest := io.MultiReader(bytes.NewReader(data), f.Content)
 			if depth == 0 && s.unpackable(job.image) {
-				return s.unpack(ctx, res, jobs, f.Path, rest)
+				return s.unpack(ctx, res, jobs, f.Path, job.image, rest)
 			}
 			if len(data) > bufferLimit {
 				job.stream, job.done = rest, make(chan error, 1)
@@ -647,10 +651,11 @@ func (s *Scanner) unpackLarge(ctx context.Context, res *layerResult, jobs chan<-
 			return false, nil
 		}
 		head, _ := br.Peek(extract.DetectPeek)
-		if !s.unpackable(extract.DetectImage(head)) {
+		format := extract.DetectImage(head)
+		if !s.unpackable(format) {
 			return false, nil
 		}
-		return true, s.unpack(ctx, res, jobs, f.Path, br)
+		return true, s.unpack(ctx, res, jobs, f.Path, format, br)
 	}
 }
 
