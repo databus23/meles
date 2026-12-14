@@ -94,8 +94,8 @@ Kubernetes: [docs/getting-started.md](docs/getting-started.md).
 - **All platforms** of a multi-arch image are scanned by default: an amd64 CI
   runner would otherwise miss malware in the arm64 variant.
 - OCI artifacts such as Helm charts and attestations are scanned too,
-  including their config, and squashfs, ext4 and FAT images and partitioned
-  disks inside an image are unpacked and their files scanned.
+  including their config, and squashfs, EROFS, ext4 and FAT images and
+  partitioned disks inside an image are unpacked and their files scanned.
 - No Docker socket: images are pulled straight from the registry.
 - Scanning is done by ClamAV's `clamd` over its socket protocol. meles does not
   link against libclamav and stays Apache-2.0 licensed.
@@ -253,7 +253,7 @@ environment variables, which win over defaults.
 | `--max-file-size` | `768M` | larger files are skipped **and reported**; at most `2047M`, keep ≤ clamd's `StreamMaxLength` |
 | `--max-layer-size` | `4G` | hard limit per layer (uncompressed); exceeding it is an error |
 | `--max-files` | `500000` | hard limit of entries per layer |
-| `--spool-dir` | `$TMPDIR` | where squashfs, ext4 and FAT images, partitioned disks and initramfs archives are copied to be unpacked |
+| `--spool-dir` | `$TMPDIR` | where squashfs, EROFS, ext4 and FAT images, partitioned disks and initramfs archives are copied to be unpacked |
 | `--max-spool-size` | `4G` | disk space for those copies, shared by all scans of the process; an image that does not fit is reported as skipped; `0` turns unpacking off |
 | `--concurrency` | `4` | parallel clamd sessions |
 | `--ignorefile` | | YAML file with ignore rules, see below |
@@ -552,7 +552,7 @@ Important values (see `charts/meles/values.yaml`):
 | `imagePullSecrets` | `[]` | pull secrets for the meles image |
 | `scan.maxFileSize` | `768M` | `--max-file-size` of meles and clamd's `StreamMaxLength` (`MaxScanSize`/`MaxFileSize` at least this); at most `2047M` |
 | `scan.maxLayerSize` | `4G` | `--max-layer-size` of meles: hard limit per layer (uncompressed); machine learning images can need more |
-| `scan.spool.maxSize` | `4G` | `--max-spool-size` of the server, operator and Harbor adapter: disk space for unpacking squashfs, ext4 and FAT images, partitioned disks and initramfs archives; `0` turns unpacking off |
+| `scan.spool.maxSize` | `4G` | `--max-spool-size` of the server, operator and Harbor adapter: disk space for unpacking squashfs, EROFS, ext4 and FAT images, partitioned disks and initramfs archives; `0` turns unpacking off |
 | `scan.spool.sizeLimit` | `5Gi` | `sizeLimit` of the spool emptyDir at `/spool` |
 | `scan.spool.ephemeralVolume.size`, `.storageClassName` | `""` | a generic ephemeral volume instead of the emptyDir, for nodes with little local disk |
 | `clamd.maxScanSize` | `2047M` | clamd's `MaxScanSize` and `MaxFileSize`: data scanned per file including unpacked content; at least `scan.maxFileSize` |

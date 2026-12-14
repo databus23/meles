@@ -205,6 +205,16 @@ func FuzzUnpack(f *testing.F) {
 		f.Add(b)
 	}
 	f.Add([]byte("hsqs"))
+	erofsImage, err := testimage.EROFS()
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(erofsImage)
+	// Without the superblock checksum, which covers the inodes in its
+	// block, so that mutations there reach the inode parser.
+	unchecked := bytes.Clone(erofsImage)
+	unchecked[1024+8] &^= 0x01
+	f.Add(unchecked)
 	// A small MBR disk: partition 1 at 32K (raw), partition 2 at 48K
 	// claiming an ext4 superblock; the fuzzer moves offsets and sizes.
 	mbr := make([]byte, 64<<10)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/diskfs/go-diskfs/backend"
 	"github.com/diskfs/go-diskfs/backend/file"
+	"github.com/diskfs/go-diskfs/filesystem/erofs"
 	"github.com/diskfs/go-diskfs/filesystem/ext4"
 	"github.com/diskfs/go-diskfs/filesystem/fat12"
 	"github.com/diskfs/go-diskfs/filesystem/fat16"
@@ -49,6 +50,8 @@ func fsKind(format string) string {
 	switch format {
 	case "squashfs":
 		return "squashfs"
+	case "EROFS":
+		return "erofs"
 	case "ext2", "ext3", "ext4":
 		// go-diskfs reads ext4 with metadata checksums only; others are
 		// reported as skipped with its error.
@@ -389,6 +392,8 @@ func (w *imageWalk) openFS(kind string, size, start int64) (readDirFS, error) {
 	switch kind {
 	case "squashfs":
 		return squashfs.Read(w.b, size, start, 0)
+	case "erofs":
+		return erofs.Read(w.b, size, start, 0)
 	case "ext":
 		return ext4.Read(w.b, size, start, 512)
 	case "fat":

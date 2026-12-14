@@ -348,3 +348,28 @@ func TestRealClamdImageInInitramfs(t *testing.T) {
 		t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
 	}
 }
+
+func TestRealClamdEROFS(t *testing.T) {
+	c := realClamd(t)
+	rootfs, err := testimage.EROFS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := testimage.Build([]testimage.Layer{{Files: map[string]string{"/vm/rootfs.erofs": string(rootfs)}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"vm": img})
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 2, Source: source.Options{Insecure: true},
+		Spool: spool.New(t.TempDir(), 64<<20)}
+	rep, err := s.Scan(context.Background(), reg.Ref("vm"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The EICAR hash signature matches the file that is EICAR, not
+	// big.bin, which only holds it.
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != "/vm/rootfs.erofs!/etc/eicar.com" || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+		t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
+	}
+}
