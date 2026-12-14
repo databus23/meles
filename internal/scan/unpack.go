@@ -78,14 +78,20 @@ type errUnpack struct{ err error }
 func (e *errUnpack) Error() string { return e.err.Error() }
 func (e *errUnpack) Unwrap() error { return e.err }
 
+// maxUnpackDepth is how deep images in images are unpacked: an image in a
+// layer, and an image in it, such as the root filesystem image in an
+// initramfs.
+const maxUnpackDepth = 2
+
 // unpack copies the image at p (format as of extract.DetectImage) from r
 // into the spool and queues its files as p!/path, or p!pN/path for the
-// filesystem in partition N of a disk, at most one level deep: an image in
-// it is scanned as a whole and reported as skipped. It reads r to the end.
-// An image that does not fit into the spool, or cannot be read, is
-// reported as skipped; if it is not larger than the maximum file size,
-// its raw bytes are scanned too.
-func (s *Scanner) unpack(ctx context.Context, res *layerResult, jobs chan<- scanJob, p, format string, r io.Reader) error {
+// filesystem in partition N of a disk. parent is the image it is in, nil
+// for a file of the layer; images in it are unpacked up to
+// maxUnpackDepth, deeper ones are scanned as a whole and reported as
+// skipped. It reads r to the end. An image that does not fit into the
+// spool, or cannot be read, is reported as skipped; if it is not larger
+// than the maximum file size, its raw bytes are scanned too.
+func (s *Scanner) unpack(ctx context.Context, res *layerResult, jobs chan<- scanJob, parent *imageWalk, p, format string, r io.Reader) error {
 	h := sha256.New()
 	cr := &countReader{r: io.TeeReader(r, h)}
 	f, err := s.Spool.Copy(cr)
@@ -108,7 +114,11 @@ func (s *Scanner) unpack(ctx context.Context, res *layerResult, jobs chan<- scan
 	defer f.Close()
 	sum := hex.EncodeToString(h.Sum(nil))
 
-	w := &imageWalk{s: s, ctx: ctx, res: res, jobs: jobs, outer: p, f: f, b: file.New(f.File, true)}
+	w := &imageWalk{s: s, ctx: ctx, res: res, jobs: jobs, outer: p, f: f, b: file.New(f.File, true),
+		depth: 1, shared: &unpackShared{layerPath: p}}
+	if parent != nil {
+		w.depth, w.shared = parent.depth+1, parent.shared
+	}
 	err = w.walk(format)
 	var ue *errUnpack
 	if !errors.As(err, &ue) {
@@ -131,7 +141,17 @@ type imageWalk struct {
 	outer string
 	f     *spool.File
 	b     backend.Storage
-	// entries and expanded count over all filesystems of the image, for
+	// depth is 1 for an image in a layer, 2 for an image in it.
+	depth  int
+	shared *unpackShared
+}
+
+// unpackShared is what an image in a layer shares with the images in it.
+type unpackShared struct {
+	// layerPath is the path of the image in the layer, whose status
+	// (present, deleted) its files and those of the images in it share.
+	layerPath string
+	// entries and expanded count over all filesystems of the images, for
 	// --max-files and --max-layer-size.
 	entries  int
 	expanded int64
@@ -157,7 +177,7 @@ func (w *imageWalk) walk(format string) (err error) {
 // walkCpio queues the regular files of all cpio archives of an initramfs
 // (extract.WalkCpio) as p!/path.
 func (w *imageWalk) walkCpio() error {
-	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, 1)
+	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, w)
 	var queued error
 	// --max-layer-size also bounds what is decompressed and not scanned
 	// (bodies of directories, padding).
@@ -340,10 +360,9 @@ func (w *imageWalk) queueRaw(p string, start, n int64) error {
 		w.res.unpacked++
 		w.res.mu.Unlock()
 	}
-	job := scanJob{res: w.res, path: p, size: n, stream: r, done: make(chan error, 1), outer: w.outer}
-	if p == w.outer {
-		job.outer = ""
-	}
+	// Raw bytes share the status of the file of the layer, as the files
+	// of the image do, also in an image in an image.
+	job := scanJob{res: w.res, path: p, size: n, stream: r, done: make(chan error, 1), outer: w.shared.layerPath}
 	select {
 	case w.jobs <- job:
 	case <-w.ctx.Done():
@@ -396,7 +415,7 @@ func (w *imageWalk) walkFS(kind string, size, start int64, prefix string) error 
 	if err != nil {
 		return &errUnpack{err}
 	}
-	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, 1)
+	inner := w.s.queueFiles(w.ctx, w.res, w.jobs, w)
 	return iofs.WalkDir(adaptFS{fsys}, ".", func(name string, d iofs.DirEntry, err error) error {
 		if err != nil {
 			return &errUnpack{err}
@@ -423,7 +442,7 @@ func (w *imageWalk) walkFS(kind string, size, start int64, prefix string) error 
 
 // countEntry counts an entry of the image against --max-files.
 func (w *imageWalk) countEntry() error {
-	if w.entries++; w.s.Limits.MaxFiles > 0 && w.entries > w.s.Limits.MaxFiles {
+	if w.shared.entries++; w.s.Limits.MaxFiles > 0 && w.shared.entries > w.s.Limits.MaxFiles {
 		return &errUnpack{fmt.Errorf("more than %d entries", w.s.Limits.MaxFiles)}
 	}
 	return nil
@@ -437,7 +456,7 @@ func (w *imageWalk) queueFile(inner func(extract.File) error, prefix, name strin
 	if n < 0 {
 		return &errUnpack{fmt.Errorf("%s: negative size", name)}
 	}
-	if w.expanded += n; s.Limits.MaxLayerSize > 0 && w.expanded > s.Limits.MaxLayerSize {
+	if w.shared.expanded += n; s.Limits.MaxLayerSize > 0 && w.shared.expanded > s.Limits.MaxLayerSize {
 		return &errUnpack{fmt.Errorf("files larger than %d bytes together", s.Limits.MaxLayerSize)}
 	}
 	fp := strings.TrimSuffix(prefix, "/") + path.Join("/", name)
@@ -459,7 +478,7 @@ func (w *imageWalk) queueFile(inner func(extract.File) error, prefix, name strin
 	w.res.mu.Unlock()
 	// An error reading the image comes back as *errUnpack through
 	// safeReader; others (engine, cancel) end the scan.
-	return inner(extract.File{Path: fp, Size: n, Content: content, Outer: w.outer})
+	return inner(extract.File{Path: fp, Size: n, Content: content, Outer: w.shared.layerPath})
 }
 
 // countReader counts the bytes read from it.

@@ -105,9 +105,12 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   the image, so a squashfs image deleted by a later layer gives `deleted`
   findings. The image is unpacked whatever its size: only its files must be
   below `--max-file-size`, so an image over the limit is complete once its
-  files are scanned. Limits: `--max-files` entries and `--max-layer-size`
-  bytes of files per image. One level only: an image in a squashfs image is
-  scanned as a whole and reported as skipped. An image that does not fit
+  files are scanned. An image in it is unpacked too, such as the root
+  filesystem image in an initramfs, as
+  `/boot/initrd.img!/root.img!/etc/shadow`, while the spool holds both; an
+  image in that one is scanned as a whole and reported as skipped. Limits:
+  `--max-files` entries and `--max-layer-size` bytes of files per image in
+  the layer, counted over the images in it too. An image that does not fit
   into the spool is reported as skipped (`meles.Limits.MaxSpoolSize`, not
   cached, so it is unpacked once there is room). One that cannot be read
   (broken; squashfs with lz4, as go-diskfs reads LZ4 frames instead of the
