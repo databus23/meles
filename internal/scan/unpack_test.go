@@ -112,10 +112,8 @@ func TestScanSquashfs(t *testing.T) {
 			"/(layer content)!/usr/lib/big.bin present",
 			"/(layer content)!/usr/share/deep/x/y present",
 		}, nil, 6},
-		// One level only: an image in the image is scanned as a whole and
-		// reported as skipped. The small EICAR file in it is stored
-		// uncompressed, so the raw bytes match.
-		{"nested image", "nested", 64 << 20, 0, []string{"/vm/outer.sqsh!/inner.sqsh present"}, []string{"/vm/outer.sqsh!/inner.sqsh " + extract.SigFilesystemImage}, 3},
+		// An image in the image is unpacked too (TestScanNestedImages).
+		{"nested image", "nested", 64 << 20, 0, []string{"/vm/outer.sqsh!/inner.sqsh!/eicar.com present"}, nil, 4},
 		// Larger than the maximum file size as a whole, but its files are
 		// not: it is unpacked and complete.
 		{"image over the maximum file size", "many", 64 << 20, 64 << 10, []string{"/vm/many.sqsh!/f/eicar.com present"}, nil, 23},
@@ -241,7 +239,7 @@ func FuzzUnpack(f *testing.F) {
 		if !s.unpackable(format) {
 			format = "squashfs"
 		}
-		err := s.unpack(context.Background(), res, jobs, "/x.img", format, bytes.NewReader(b))
+		err := s.unpack(context.Background(), res, jobs, nil, "/x.img", format, bytes.NewReader(b))
 		close(jobs)
 		<-done
 		if err != nil {

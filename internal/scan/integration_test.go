@@ -322,3 +322,29 @@ func realClamd(t *testing.T) *clamd.Client {
 	}
 	return c
 }
+
+// The root filesystem image in an initramfs is unpacked too.
+func TestRealClamdImageInInitramfs(t *testing.T) {
+	c := realClamd(t)
+	root, err := testimage.Squashfs(map[string]string{"/etc/eicar.com": testimage.EICAR(), "/etc/padding": strings.Repeat("meles ", 10000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initrd := xzCompress(t, testimage.Cpio(map[string]string{"/root.img": string(root)}))
+	img, err := testimage.BuildArtifact("application/vnd.unknown.config.v1+json", []byte(`{}`),
+		[]testimage.ArtifactLayer{{MediaType: "application/io.gardenlinux.initrd", Content: initrd}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := serve(t, map[string]any{"os": img})
+	s := &Scanner{Engine: c, Limits: extract.Limits{MaxFileSize: 16 << 20}, Concurrency: 2, Source: source.Options{Insecure: true},
+		Spool: spool.New(t.TempDir(), 64<<20)}
+	rep, err := s.Scan(context.Background(), reg.Ref("os"), source.PlatformFilter{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rep.Findings()
+	if len(f) != 1 || f[0].Path != "/(layer content)!/root.img!/etc/eicar.com" || !strings.Contains(strings.ToUpper(f[0].Signature), "EICAR") || !rep.Complete {
+		t.Errorf("findings = %+v, skipped = %+v, complete = %v", f, rep.Skipped(), rep.Complete)
+	}
+}
