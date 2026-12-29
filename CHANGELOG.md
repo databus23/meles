@@ -3,6 +3,30 @@
 Notable changes and upgrade notes. The full list of commits is in each
 [GitHub release](https://github.com/movray/meles/releases).
 
+## v0.10.1
+
+Maintenance release: fixed vulnerabilities in the `meles-mirror` image and
+a fix for scans through a pull-through cache.
+
+### Upgrade
+
+Nothing to do. To build meles from source, Go 1.27 is now needed.
+
+### Fixed
+
+- The `meles-mirror` image is rebuilt on the current
+  `cgr.dev/chainguard/python` base, which fixes CVE-2026-145112 and
+  CVE-2026-146837 in glibc and CVE-2026-147483 and CVE-2026-19552 in
+  Python (all of severity medium).
+- A layer download that is cut off during a long scan is now also resumed
+  if the registry sent no `Content-Length`, as a pull-through cache such as
+  Harbor's does for a layer it does not hold yet. Before, the scan ended
+  with an error.
+
+### Changed
+
+- meles is built with Go 1.27.
+
 ## v0.10.0
 
 Packages and compressed files whose content clamd does not see are
