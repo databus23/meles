@@ -28,6 +28,7 @@ type scanFlags struct {
 	maxFiles     int
 	spoolDir     string
 	maxSpoolSize sizeValue
+	maxDepth     int
 	insecure     bool
 	mirrors      []string
 	// restrict and allowPrivate are only set by commands that scan
@@ -51,6 +52,7 @@ func (f *scanFlags) register(fs *pflag.FlagSet) {
 	fs.IntVar(&f.maxFiles, "max-files", 500000, "fail on layers with more entries than this")
 	fs.StringVar(&f.spoolDir, "spool-dir", "", "directory for temporary copies of images and packages that are unpacked: squashfs, EROFS, ext4, FAT, partitioned disks, initramfs, AppImage, deb, rpm, PHAR, static libraries (default: $TMPDIR)")
 	fs.Var(&f.maxSpoolSize, "max-spool-size", "disk space for those copies, shared by all scans of the process; an image that does not fit is reported as skipped (0 = unpack nothing, also no compressed files)")
+	fs.IntVar(&f.maxDepth, "max-unpack-depth", scan.DefaultMaxUnpackDepth, fmt.Sprintf("how deep images and archives in images are unpacked, at most %d; deeper ones are scanned as a whole and reported as skipped", scan.MaxUnpackDepthLimit))
 	fs.BoolVar(&f.insecure, "insecure-registry", false, "allow plain HTTP registries")
 	fs.StringSliceVar(&f.mirrors, "registry-mirror", nil, "pull a registry's images from a mirror first, e.g. docker.io=harbor.example.com/dockerhub (a Harbor proxy cache project); repeatable or comma-separated; the registry itself is the fallback")
 }
@@ -99,16 +101,20 @@ func (f *scanFlags) scanner(cache *scan.Cache) (*scan.Scanner, error) {
 	if f.maxFileSize > clamd.MaxFileSize {
 		return nil, fmt.Errorf("--max-file-size %s: ClamAV cannot scan files larger than 2G minus 1 byte, use at most 2047M", f.maxFileSize.String())
 	}
+	if f.maxDepth < 1 || f.maxDepth > scan.MaxUnpackDepthLimit {
+		return nil, fmt.Errorf("--max-unpack-depth must be from 1 to %d", scan.MaxUnpackDepthLimit)
+	}
 	var sp *spool.Spool
 	if f.maxSpoolSize > 0 {
 		sp = spool.New(f.spoolDir, int64(f.maxSpoolSize))
 	}
 	return &scan.Scanner{
-		Engine:      c,
-		Spool:       sp,
-		Limits:      extract.Limits{MaxFileSize: int64(f.maxFileSize), MaxLayerSize: int64(f.maxLayerSize), MaxFiles: f.maxFiles},
-		Concurrency: f.concurrency,
-		Cache:       cache,
+		Engine:         c,
+		Spool:          sp,
+		Limits:         extract.Limits{MaxFileSize: int64(f.maxFileSize), MaxLayerSize: int64(f.maxLayerSize), MaxFiles: f.maxFiles},
+		Concurrency:    f.concurrency,
+		Cache:          cache,
+		MaxUnpackDepth: f.maxDepth,
 		Source: source.Options{
 			Insecure: f.insecure, Mirrors: mirrors, Logger: slog.Default(),
 			Network: source.Network{Restrict: f.restrict && !f.anyAddress, AllowPrivate: allow},
