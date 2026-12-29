@@ -123,57 +123,62 @@ func TestScanCompressed(t *testing.T) {
 	tests := []struct {
 		name         string
 		ref          string
+		maxDepth     int   // 0: the default
 		spoolSize    int64 // 0: no spool, unpacking off
 		maxFileSize  int64
 		maxLayerSize int64
 		wantFindings []string
 		wantSkipped  []string
 	}{
-		{"tar in zstd", "zst", 64 << 20, 0, 0, []string{
+		{"tar in zstd", "zst", 0, 64 << 20, 0, 0, []string{
 			"/opt/pkg.tar.zst!/usr/bin/eicar.com present",
 			"/opt/pkg.tar.zst!/usr/lib/big.bin present",
 		}, nil},
-		{"tar in legacy lz4", "lz4", 64 << 20, 0, 0, []string{
+		{"tar in legacy lz4", "lz4", 0, 64 << 20, 0, 0, []string{
 			"/opt/pkg.tar.lz4!/usr/bin/eicar.com present",
 			"/opt/pkg.tar.lz4!/usr/lib/big.bin present",
 		}, nil},
-		{"tar in lzma", "lzma", 64 << 20, 0, 0, []string{
+		{"tar in lzma", "lzma", 0, 64 << 20, 0, 0, []string{
 			"/opt/pkg.tar.lzma!/usr/bin/eicar.com present",
 			"/opt/pkg.tar.lzma!/usr/lib/big.bin present",
 		}, nil},
-		{"one file", "text", 64 << 20, 0, 0, []string{"/doc/notes.lz4! present", "/doc/notes.txt.zst! present"}, nil},
-		{"deleted by a later layer", "deleted", 64 << 20, 0, 0, []string{
+		{"one file", "text", 0, 64 << 20, 0, 0, []string{"/doc/notes.lz4! present", "/doc/notes.txt.zst! present"}, nil},
+		{"deleted by a later layer", "deleted", 0, 64 << 20, 0, 0, []string{
 			"/opt/pkg.tar.zst!/usr/bin/eicar.com deleted",
 			"/opt/pkg.tar.zst!/usr/lib/big.bin deleted",
 		}, nil},
 		// The limits apply to the files in it.
-		{"file in it over the maximum file size", "zst", 64 << 20, 64 << 10, 0,
+		{"file in it over the maximum file size", "zst", 0, 64 << 20, 64 << 10, 0,
 			[]string{"/opt/pkg.tar.zst!/usr/bin/eicar.com present"},
 			[]string{"/opt/pkg.tar.zst!/usr/lib/big.bin " + extract.SigMaxFileSize}},
-		{"one file over the maximum file size", "text", 64 << 20, 4 << 10, 0, nil,
+		{"one file over the maximum file size", "text", 0, 64 << 20, 4 << 10, 0, nil,
 			[]string{"/doc/notes.lz4! " + extract.SigMaxFileSize, "/doc/notes.txt.zst! " + extract.SigMaxFileSize}},
 		// The compressed file itself is larger than the maximum file size:
 		// it is unpacked anyway, as its files may each be small enough.
-		{"compressed file over the maximum file size", "zst", 64 << 20, 1 << 10, 0,
+		{"compressed file over the maximum file size", "zst", 0, 64 << 20, 1 << 10, 0,
 			[]string{"/opt/pkg.tar.zst!/usr/bin/eicar.com present"},
 			[]string{"/opt/pkg.tar.zst!/usr/lib/big.bin " + extract.SigMaxFileSize}},
-		{"over the maximum layer size decompressed", "zeros", 64 << 20, 0, 16 << 20, nil,
+		{"over the maximum layer size decompressed", "zeros", 0, 64 << 20, 0, 16 << 20, nil,
 			[]string{"/opt/zeros.zst " + extract.SigCompression}},
 		// What was queued before the end is scanned; the rest is skipped.
-		{"cut off", "cut", 64 << 20, 0, 0,
+		{"cut off", "cut", 0, 64 << 20, 0, 0,
 			[]string{"/opt/pkg.tar.zst!/usr/bin/eicar.com present"},
 			[]string{"/opt/pkg.tar.zst " + extract.SigCompression}},
-		{"too deep", "nested", 64 << 20, 0, 0,
+		{"too deep", "nested", 0, 64 << 20, 0, 0,
 			// The file too deep is scanned as a whole, where the fake
 			// engine finds the EICAR string zstd left readable.
 			[]string{"/opt/level1.tar.zst!/level2.tar.zst!/eicar.com present", "/opt/level1.tar.zst!/level2.tar.zst!/level3.zst present"},
 			[]string{"/opt/level1.tar.zst!/level2.tar.zst!/level3.zst " + extract.SigCompression}},
+		// With a deeper limit the third level is decompressed too.
+		{"too deep for the default, not for depth 3", "nested", 3, 64 << 20, 0, 0,
+			[]string{"/opt/level1.tar.zst!/level2.tar.zst!/eicar.com present", "/opt/level1.tar.zst!/level2.tar.zst!/level3.zst! present"}, nil},
 		// Not unpacked without a spool: skipped, never clean.
-		{"unpacking off", "zst", 0, 0, 0, nil, []string{"/opt/pkg.tar.zst " + extract.SigCompression}},
+		{"unpacking off", "zst", 0, 0, 0, 0, nil, []string{"/opt/pkg.tar.zst " + extract.SigCompression}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newScanner(&fake.Engine{}, NewCache(10))
+			s.MaxUnpackDepth = tt.maxDepth
 			s.Limits.MaxFileSize = cmpOr(tt.maxFileSize, 16<<20)
 			s.Limits.MaxLayerSize = tt.maxLayerSize
 			dir := t.TempDir()

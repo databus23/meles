@@ -2,6 +2,7 @@ package scan
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"debug/elf"
@@ -109,10 +110,20 @@ type errUnpack struct{ err error }
 func (e *errUnpack) Error() string { return e.err.Error() }
 func (e *errUnpack) Unwrap() error { return e.err }
 
-// maxUnpackDepth is how deep images in images are unpacked: an image in a
-// layer, and an image in it, such as the root filesystem image in an
-// initramfs.
-const maxUnpackDepth = 2
+// DefaultMaxUnpackDepth is how deep images in images are unpacked unless
+// Scanner.MaxUnpackDepth says otherwise: an image in a layer, and an image
+// in it, such as the root filesystem image in an initramfs.
+const DefaultMaxUnpackDepth = 2
+
+// MaxUnpackDepthLimit is the highest Scanner.MaxUnpackDepth. Installer
+// images nest deeper than DefaultMaxUnpackDepth (an ISO with compressed
+// archives with ISOs in them); each level adds spool use and scan time.
+const MaxUnpackDepthLimit = 16
+
+// maxUnpackDepth is how deep this Scanner unpacks images in images.
+func (s *Scanner) maxUnpackDepth() int {
+	return cmp.Or(s.MaxUnpackDepth, DefaultMaxUnpackDepth)
+}
 
 // unpack copies the image at p (format as of extract.DetectImage) from r
 // into the spool and queues its files as p!/path, or p!pN/path for the
@@ -177,7 +188,7 @@ func (s *Scanner) unpack(ctx context.Context, res *layerResult, jobs chan<- scan
 // extract.Archive) from r as a stream and queues its content: the members
 // of an archive, the files of a compressed tar archive one by one as
 // p!/path, other compressed content as one file p!, which may be an image
-// or compressed again (up to maxUnpackDepth).
+// or compressed again (up to Scanner.MaxUnpackDepth).
 // It reads r to the end. A file that cannot be decompressed or read
 // through (broken, over a limit) is reported as skipped; what was queued
 // before is scanned. Its compressed bytes are not scanned: clamd cannot
@@ -413,7 +424,7 @@ type imageWalk struct {
 	outer string
 	f     *spool.File
 	b     backend.Storage
-	// depth is 1 for an image in a layer, 2 for an image in it.
+	// depth is 1 for an image in a layer, 2 for an image in it, and so on.
 	depth  int
 	shared *unpackShared
 }

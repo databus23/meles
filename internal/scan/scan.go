@@ -76,6 +76,11 @@ type Scanner struct {
 	// ext4, FAT, partitioned disks). Without one they are reported as
 	// skipped.
 	Spool *spool.Spool
+	// MaxUnpackDepth is how deep images and archives in images are
+	// unpacked, from 1 to MaxUnpackDepthLimit; 0 means
+	// DefaultMaxUnpackDepth. Deeper ones are scanned as a whole and
+	// reported as skipped.
+	MaxUnpackDepth int
 }
 
 // Progress is reported while a scan runs.
@@ -309,7 +314,7 @@ func (s *Scanner) Scan(ctx context.Context, ref string, platforms source.Platfor
 				// and verified against it. A blob that is no tar archive is
 				// read as one file, or fails if its media type says tar, so
 				// the same blob may give two results.
-				key := cacheKey(lr.Digest, lr.DiffID, tar, version, s.Limits)
+				key := cacheKey(lr.Digest, lr.DiffID, tar, version, s.Limits, s.maxUnpackDepth())
 				res, cached := s.Cache.get(key)
 				if !cached {
 					res, cached = fresh[key]
@@ -511,7 +516,7 @@ func (s *Scanner) scanFile(ctx context.Context, sess *engine.Session, j scanJob)
 	}
 	if j.notUnpacked != "" {
 		j.res.images = append(j.res.images, streamSkipped(j.path, j.notUnpacked, size(), h,
-			fmt.Sprintf("not unpacked (more than %d levels deep, or unpacking turned off)", maxUnpackDepth)))
+			fmt.Sprintf("not unpacked (more than %d levels deep, or unpacking turned off)", s.maxUnpackDepth())))
 	}
 	if sig == "" {
 		return nil
@@ -545,7 +550,7 @@ func (s *Scanner) scanConfig(ctx context.Context, img v1.Image, version engine.V
 	if s.Limits.MaxLayerSize > 0 && desc.Size > s.Limits.MaxLayerSize {
 		return nil, rep, nil, fmt.Errorf("larger than %d bytes: %w", s.Limits.MaxLayerSize, extract.ErrLimitExceeded)
 	}
-	key := cacheKey(rep.Digest, "config", false, version, s.Limits)
+	key := cacheKey(rep.Digest, "config", false, version, s.Limits, s.maxUnpackDepth())
 	res, cached := s.Cache.get(key)
 	if !cached {
 		res, cached = fresh[key]
@@ -673,9 +678,9 @@ func (s *Scanner) walkLayer(ctx context.Context, l v1.Layer, diffID v1.Hash, tar
 // A file above bufferLimit is streamed: the function then returns once the
 // worker has read it. in is the image the files were unpacked from, nil
 // for files of the layer. An image among them is unpacked if the Scanner
-// has a spool, up to maxUnpackDepth.
+// has a spool, up to MaxUnpackDepth.
 func (s *Scanner) queueFiles(ctx context.Context, res *layerResult, jobs chan<- scanJob, in *imageWalk) func(extract.File) error {
-	nest := in == nil || in.depth < maxUnpackDepth
+	nest := in == nil || in.depth < s.maxUnpackDepth()
 	return func(f extract.File) error {
 		job := scanJob{res: res, path: f.Path, size: f.Size, outer: f.Outer}
 		if f.Size > bufferLimit {
