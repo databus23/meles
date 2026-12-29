@@ -35,6 +35,11 @@ scan:
   # disk images (XFS, qcow2, ...) are recognised but not unpacked: skipped
   # as well. Files compressed with zstd, lz4 or lzma are decompressed as a
   # stream, without the spool.
+  # How deep images and archives in images are unpacked (1 to 16): 2 is an
+  # image in a layer and an image in it, such as the root filesystem image
+  # in an initramfs. Deeper ones are scanned as a whole and reported as
+  # skipped. Each level costs spool space and scan time.
+  maxUnpackDepth: 2
   spool:
     # Disk space for those copies, shared by all scans of a pod; "0" turns
     # unpacking off, also of compressed files.

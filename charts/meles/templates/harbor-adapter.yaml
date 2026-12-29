@@ -83,6 +83,7 @@ spec:
             - {name: MELES_MAX_FILE_SIZE, value: {{ .Values.scan.maxFileSize | quote }}}
             {{- include "meles.spoolEnv" . | nindent 12 }}
             - {name: MELES_MAX_LAYER_SIZE, value: {{ .Values.scan.maxLayerSize | default "4G" | quote }}}
+            - {name: MELES_MAX_UNPACK_DEPTH, value: {{ .Values.scan.maxUnpackDepth | default 2 | quote }}}
             {{- if $v.ignoreRules }}
             - {name: MELES_IGNOREFILE, value: /ignore/ignore.yaml}
             {{- end }}

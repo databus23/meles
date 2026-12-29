@@ -123,6 +123,7 @@ spec:
             - {name: MELES_MAX_FILE_SIZE, value: {{ .Values.scan.maxFileSize | quote }}}
             {{- include "meles.spoolEnv" . | nindent 12 }}
             - {name: MELES_MAX_LAYER_SIZE, value: {{ .Values.scan.maxLayerSize | default "4G" | quote }}}
+            - {name: MELES_MAX_UNPACK_DEPTH, value: {{ .Values.scan.maxUnpackDepth | default 2 | quote }}}
             {{- if include "meles.clusterReports" . }}
             - {name: MELES_CLUSTER_REPORTS, value: "true"}
             - {name: MELES_CLUSTER_RESCAN, value: {{ .Values.server.clusterReports.rescan | quote }}}

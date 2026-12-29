@@ -178,6 +178,7 @@ spec:
             - {name: MELES_MAX_FILE_SIZE, value: {{ .Values.scan.maxFileSize | quote }}}
             {{- include "meles.spoolEnv" . | nindent 12 }}
             - {name: MELES_MAX_LAYER_SIZE, value: {{ .Values.scan.maxLayerSize | default "4G" | quote }}}
+            - {name: MELES_MAX_UNPACK_DEPTH, value: {{ .Values.scan.maxUnpackDepth | default 2 | quote }}}
             {{- if .Values.operator.gate.enabled }}
             - {name: MELES_GATE, value: "true"}
             - {name: MELES_GATE_FAIL_OPEN, value: {{ .Values.operator.gate.failOpen | quote }}}

@@ -262,6 +262,7 @@ environment variables, which win over defaults.
 | `--max-files` | `500000` | hard limit of entries per layer |
 | `--spool-dir` | `$TMPDIR` | where squashfs, EROFS, ext4 and FAT images, partitioned disks, initramfs archives, AppImages and packages (deb, rpm, PHAR, static libraries) are copied to be unpacked |
 | `--max-spool-size` | `4G` | disk space for those copies, shared by all scans of the process; an image that does not fit is reported as skipped; `0` turns unpacking off, also of compressed files |
+| `--max-unpack-depth` | `2` | how deep images and archives in images are unpacked, at most `16`; deeper ones are scanned as a whole and reported as skipped |
 | `--concurrency` | `4` | parallel clamd sessions |
 | `--ignorefile` | | YAML file with ignore rules, see below |
 | `--input` | | read the image from a local OCI layout or `docker save` archive instead of a registry, see below |
@@ -560,6 +561,7 @@ Important values (see `charts/meles/values.yaml`):
 | `scan.maxFileSize` | `768M` | `--max-file-size` of meles and clamd's `StreamMaxLength` (`MaxScanSize`/`MaxFileSize` at least this); at most `2047M` |
 | `scan.maxLayerSize` | `4G` | `--max-layer-size` of meles: hard limit per layer (uncompressed); machine learning images can need more |
 | `scan.spool.maxSize` | `4G` | `--max-spool-size` of the server, operator and Harbor adapter: disk space for unpacking squashfs, EROFS, ext4 and FAT images, partitioned disks, initramfs archives, AppImages and packages; `0` turns unpacking off |
+| `scan.maxUnpackDepth` | `2` | `--max-unpack-depth` of the server, operator and Harbor adapter: how deep images and archives in images are unpacked, at most `16` |
 | `scan.spool.sizeLimit` | `5Gi` | `sizeLimit` of the spool emptyDir at `/spool` |
 | `scan.spool.ephemeralVolume.size`, `.storageClassName` | `""` | a generic ephemeral volume instead of the emptyDir, for nodes with little local disk |
 | `clamd.maxScanSize` | `2047M` | clamd's `MaxScanSize` and `MaxFileSize`: data scanned per file including unpacked content; at least `scan.maxFileSize` |

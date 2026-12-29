@@ -121,7 +121,10 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   files are scanned. An image in it is unpacked too, such as the root
   filesystem image in an initramfs, as
   `/boot/initrd.img!/root.img!/etc/shadow`, while the spool holds both; an
-  image in that one is scanned as a whole and reported as skipped. Limits:
+  image in that one is scanned as a whole and reported as skipped.
+  `--max-unpack-depth` (default 2, at most 16) raises that limit for images
+  that nest deeper, such as a static library in the root filesystem image
+  of an initramfs; the depth is part of the cache key. Limits:
   `--max-files` entries and `--max-layer-size` bytes of files per image in
   the layer, counted over the images in it too. An image that does not fit
   into the spool is reported as skipped (`meles.Limits.MaxSpoolSize`, not
@@ -153,7 +156,7 @@ image source ──▶ puller ──▶ layer extractor ──▶ layer cache �
   without the spool: a tar archive in them is walked file by file as
   `/opt/pkg.tar.zst!/usr/bin/tool`, anything else is scanned as one file
   `/doc/notes.txt.zst!`, which may again be an image or compressed (up to
-  the two levels of the images above). The compressed bytes are not sent
+  `--max-unpack-depth` levels, like the images above). The compressed bytes are not sent
   to clamd: it cannot read them. The limits of the images apply: each file
   below `--max-file-size`, `--max-files` entries and `--max-layer-size`
   bytes decompressed. A file that cannot be decompressed or read through
